@@ -1,3 +1,6 @@
+// ignore_for_file: deprecated_member_use
+
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -7,282 +10,655 @@ import 'package:shoofha/core/theme/app_colors.dart';
 import 'package:shoofha/features/store/domain/store_models.dart';
 import 'package:shoofha/core/auth/guest_guard.dart';
 import 'package:shoofha/features/main_shell/presentation/main_shell.dart';
-
-// ✅ NEW: Feed (Following integration)
 import 'package:shoofha/features/feed/application/feed_controller.dart';
+import 'package:shoofha/features/social/application/reactions_controller.dart';
 
 class StoreProfileScreen extends ConsumerStatefulWidget {
   final String storeId;
-
   const StoreProfileScreen({super.key, required this.storeId});
-
   @override
   ConsumerState<StoreProfileScreen> createState() => _StoreProfileScreenState();
 }
 
-class _StoreProfileScreenState extends ConsumerState<StoreProfileScreen> {
+class _StoreProfileScreenState extends ConsumerState<StoreProfileScreen>
+    with TickerProviderStateMixin {
   late StoreModel store;
   late List<StoreProduct> storeProducts;
+  late List<StoreReel> storeReels;
+  int _tab = 0;
 
-  int _currentTabIndex = 0; // 0: Reels, 1: Products, 2: Reviews
-  bool _isFavorite = false;
+  late final AnimationController _bgController;
+  late final AnimationController _headerController;
+  late final Animation<double> _headerOpacity;
+  late final AnimationController _bodyController;
+  late final Animation<double> _bodyOpacity;
+  late final Animation<Offset> _bodySlide;
+  late final AnimationController _favBounceController;
+  late final Animation<double> _favBounce;
 
   @override
   void initState() {
     super.initState();
-
     store = kStores.firstWhere(
       (s) => s.id == widget.storeId,
       orElse: () => kStores.first,
     );
-
     storeProducts = kStoreProducts.where((p) => p.storeId == store.id).toList();
-  }
+    storeReels = kStoreReels.where((r) => r.storeId == store.id).toList();
 
-  void _safeBack(BuildContext context) {
-    final router = GoRouter.of(context);
-    if (router.canPop()) {
-      router.pop();
-      return;
-    }
-    // ✅ fallback آمن لو داخل من ديب لينك
-    MainShellTabs.goHome();
-    context.go('/app');
-  }
-
-  Future<void> _toggleFavorite() async {
-    final allowed = await requireLogin(context);
-    if (!allowed) return;
-    if (!mounted) return;
-
-    HapticFeedback.lightImpact();
-    setState(() => _isFavorite = !_isFavorite);
-
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          _isFavorite ? 'تمت الإضافة للمفضلة ❤️' : 'تمت الإزالة من المفضلة',
-        ),
-        duration: const Duration(seconds: 2),
-      ),
+    _bgController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 8),
+    )..repeat(reverse: true);
+    _headerController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 600),
     );
+    _headerOpacity = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _headerController, curve: Curves.easeOut),
+    );
+    _bodyController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 600),
+    );
+    _bodyOpacity = Tween<double>(
+      begin: 0.0,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _bodyController, curve: Curves.easeOut));
+    _bodySlide = Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero)
+        .animate(
+          CurvedAnimation(parent: _bodyController, curve: Curves.easeOutCubic),
+        );
+    _favBounceController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    );
+    _favBounce = TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 1.0, end: 1.35), weight: 35),
+      TweenSequenceItem(tween: Tween(begin: 1.35, end: 0.9), weight: 30),
+      TweenSequenceItem(tween: Tween(begin: 0.9, end: 1.0), weight: 35),
+    ]).animate(_favBounceController);
+
+    _startEntrance();
   }
 
-  Future<void> _toggleFollow(bool isFollowingNow) async {
-    final allowed = await requireLogin(context);
-    if (!allowed) return;
+  Future<void> _startEntrance() async {
+    await Future<void>.delayed(const Duration(milliseconds: 100));
     if (!mounted) return;
+    _headerController.forward();
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (!mounted) return;
+    _bodyController.forward();
+  }
 
-    HapticFeedback.lightImpact();
+  @override
+  void dispose() {
+    _bgController.dispose();
+    _headerController.dispose();
+    _bodyController.dispose();
+    _favBounceController.dispose();
+    super.dispose();
+  }
 
-    final feed = ref.read(feedControllerProvider);
-    final next = {...feed.followingStoreIds};
-
-    if (isFollowingNow) {
-      next.remove(store.id);
+  void _safeBack() {
+    final r = GoRouter.of(context);
+    if (r.canPop()) {
+      r.pop();
     } else {
-      next.add(store.id);
+      MainShellTabs.goHome();
+      context.go('/app');
     }
+  }
 
-    // ✅ هذا هو الربط الحقيقي مع التاب "المتابَعون"
-    ref.read(feedControllerProvider.notifier).setFollowingStores(next);
-
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          isFollowingNow ? 'تم إلغاء متابعة المتجر' : 'تمت متابعة المتجر ✅',
+  Future<void> _toggleFav() async {
+    final ok = await requireLogin(context);
+    if (!ok || !mounted) return;
+    HapticFeedback.lightImpact();
+    _favBounceController.forward(from: 0.0);
+    ref
+        .read(reactionsControllerProvider.notifier)
+        .toggleFavoriteStore(store.id);
+    final isFav = ref
+        .read(reactionsControllerProvider)
+        .favoriteStoreIds
+        .contains(store.id);
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(isFav ? 'تمت الإضافة للمفضلة ❤️' : 'تمت الإزالة'),
+          behavior: SnackBarBehavior.floating,
         ),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+      );
+  }
+
+  Future<void> _toggleFollow(bool isFollowing) async {
+    final ok = await requireLogin(context);
+    if (!ok || !mounted) return;
+    HapticFeedback.lightImpact();
+    final next = {...ref.read(feedControllerProvider).followingStoreIds};
+    isFollowing ? next.remove(store.id) : next.add(store.id);
+    ref.read(feedControllerProvider.notifier).setFollowingStores(next);
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(isFollowing ? 'تم إلغاء المتابعة' : 'تمت المتابعة ✅'),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(milliseconds: 900),
+        ),
+      );
   }
 
   Future<void> _contactStore() async {
-    final allowed = await requireLogin(context);
-    if (!allowed) return;
-    if (!mounted) return;
-
-    // ✅ chat/:id عندك مبني على conversationId (واستخدمنا نفس id للمتجر)
+    final ok = await requireLogin(context);
+    if (!ok || !mounted) return;
     context.pushNamed('chat', pathParameters: {'id': store.id});
   }
 
-  void _openProduct(StoreProduct product) {
-    context.pushNamed('product', pathParameters: {'id': product.id});
-  }
-
-  void _shareStore(BuildContext context) {
-    // ✅ Placeholder عالمي (لاحقاً: share_plus)
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('قريباً: مشاركة المتجر 🔗'),
-        duration: Duration(seconds: 2),
-      ),
+  void _openProduct(StoreProduct p) =>
+      context.pushNamed('product', pathParameters: {'id': p.id});
+  void _openReels(int i) {
+    if (storeReels.isEmpty) return;
+    context.pushNamed(
+      'store-reels',
+      pathParameters: {'id': store.id},
+      queryParameters: {'i': '$i'},
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isLight = theme.brightness == Brightness.light;
     final size = MediaQuery.sizeOf(context);
-    final width = size.width;
-    final height = size.height;
+    final w = size.width;
+    final h = size.height;
+    final px = w * 0.05;
 
-    final horizontalPadding = width * 0.06;
-    final vSpaceMd = height * 0.024;
-
-    // ✅ Source of truth: FeedController followingStoreIds
     final isFollowing = ref.watch(
       feedControllerProvider.select(
         (s) => s.followingStoreIds.contains(store.id),
       ),
     );
-
-    final followBg = isFollowing
-        ? AppColors.teal.withOpacity(0.88)
-        : AppColors.navy;
-    final followFg = Colors.white;
+    final isFavorite = ref.watch(
+      reactionsControllerProvider.select(
+        (s) => s.favoriteStoreIds.contains(store.id),
+      ),
+    );
 
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: theme.scaffoldBackgroundColor,
-        body: SafeArea(
-          child: Column(
-            children: [
-              _StoreHeader(
-                store: store,
-                isFavorite: _isFavorite,
-                onBack: () => _safeBack(context),
-                onToggleFavorite: _toggleFavorite,
-                onShare: () => _shareStore(context),
-              ),
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: horizontalPadding,
-                    vertical: vSpaceMd,
+        backgroundColor: cs.surface,
+        body: Stack(
+          children: [
+            // خلفية ديناميكية
+            Positioned.fill(
+              child: AnimatedBuilder(
+                animation: _bgController,
+                builder: (_, __) => CustomPaint(
+                  painter: _StoreBgPainter(
+                    progress: _bgController.value,
+                    brightness: theme.brightness,
+                    storeColor: store.color,
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _StoreStatsRow(store: store),
-                      SizedBox(height: height * 0.022),
+                ),
+              ),
+            ),
 
-                      // CTA Row
-                      Row(
+            SafeArea(
+              child: Column(
+                children: [
+                  // ====== الهيدر ======
+                  FadeTransition(
+                    opacity: _headerOpacity,
+                    child: Container(
+                      width: double.infinity,
+                      padding: EdgeInsets.fromLTRB(
+                        px,
+                        h * 0.015,
+                        px,
+                        h * 0.025,
+                      ),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [
+                            store.color.withOpacity(0.9),
+                            AppColors.navy,
+                          ],
+                          begin: Alignment.topRight,
+                          end: Alignment.bottomLeft,
+                        ),
+                      ),
+                      child: Column(
                         children: [
-                          Expanded(
-                            child: SizedBox(
-                              height: height * 0.055,
-                              child: ElevatedButton(
-                                onPressed: () => _toggleFollow(isFollowing),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: followBg,
-                                  foregroundColor: followFg,
-                                  elevation: 0,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(
-                                      height * 0.018,
-                                    ),
-                                    side: isFollowing
-                                        ? BorderSide(
-                                            color: Colors.white.withOpacity(
-                                              0.35,
-                                            ),
-                                            width: 1,
-                                          )
-                                        : BorderSide.none,
+                          Row(
+                            children: [
+                              _IconBtn(
+                                icon: Icons.arrow_back_ios_new_rounded,
+                                onTap: _safeBack,
+                              ),
+                              const Spacer(),
+                              _IconBtn(
+                                icon: Icons.ios_share_rounded,
+                                onTap: () {
+                                  ScaffoldMessenger.of(context)
+                                    ..clearSnackBars()
+                                    ..showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'قريباً: مشاركة المتجر 🔗',
+                                        ),
+                                      ),
+                                    );
+                                },
+                              ),
+                            ],
+                          ),
+                          SizedBox(height: h * 0.02),
+                          Row(
+                            children: [
+                              Container(
+                                width: h * 0.07,
+                                height: h * 0.07,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Colors.white.withOpacity(0.12),
+                                  border: Border.all(
+                                    color: Colors.white.withOpacity(0.3),
+                                    width: 1.5,
                                   ),
                                 ),
+                                alignment: Alignment.center,
                                 child: Text(
-                                  isFollowing ? 'متابَع' : 'متابعة المتجر',
+                                  store.name.isNotEmpty ? store.name[0] : '?',
+                                  style: theme.textTheme.headlineSmall
+                                      ?.copyWith(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w800,
+                                      ),
                                 ),
                               ),
-                            ),
-                          ),
-                          SizedBox(width: width * 0.03),
-                          Expanded(
-                            child: SizedBox(
-                              height: height * 0.055,
-                              child: OutlinedButton(
-                                onPressed: _contactStore,
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: AppColors.navy,
-                                  side: BorderSide(
-                                    color: AppColors.navy.withOpacity(0.35),
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(
-                                      height * 0.018,
-                                    ),
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
+                              SizedBox(width: w * 0.035),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Icon(
-                                      Icons.chat_bubble_outline_rounded,
-                                      size: height * 0.022,
-                                      color: AppColors.navy,
+                                    Text(
+                                      store.name,
+                                      style: theme.textTheme.titleMedium
+                                          ?.copyWith(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.w800,
+                                          ),
                                     ),
-                                    SizedBox(width: width * 0.02),
-                                    const Text('تواصل'),
+                                    SizedBox(height: h * 0.003),
+                                    Text(
+                                      store.category,
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: Colors.white.withOpacity(
+                                              0.75,
+                                            ),
+                                          ),
+                                    ),
                                   ],
                                 ),
                               ),
-                            ),
+                              AnimatedBuilder(
+                                animation: _favBounceController,
+                                builder: (_, child) => Transform.scale(
+                                  scale: _favBounce.value,
+                                  child: child,
+                                ),
+                                child: GestureDetector(
+                                  onTap: _toggleFav,
+                                  child: Container(
+                                    padding: EdgeInsets.all(h * 0.01),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withOpacity(0.25),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: AnimatedSwitcher(
+                                      duration: const Duration(
+                                        milliseconds: 200,
+                                      ),
+                                      transitionBuilder: (c, a) =>
+                                          ScaleTransition(scale: a, child: c),
+                                      child: Icon(
+                                        isFavorite
+                                            ? Icons.favorite
+                                            : Icons.favorite_border_rounded,
+                                        key: ValueKey(isFavorite),
+                                        color: isFavorite
+                                            ? Colors.redAccent
+                                            : Colors.white,
+                                        size: h * 0.026,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
+                    ),
+                  ),
 
-                      SizedBox(height: height * 0.024),
-
-                      const _SectionTitle(title: 'عن المتجر'),
-                      SizedBox(height: height * 0.008),
-                      Text(
-                        'متجر ${store.category} يقدم عروض وخدمات مميزة لعملائه في المنطقة المحيطة. يمكنك هنا إضافة وصف حقيقي من لوحة التاجر لاحقاً.',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          height: 1.4,
-                          color: theme.textTheme.bodyMedium?.color?.withOpacity(
-                            0.85,
+                  // ====== المحتوى ======
+                  Expanded(
+                    child: SlideTransition(
+                      position: _bodySlide,
+                      child: FadeTransition(
+                        opacity: _bodyOpacity,
+                        child: ListView(
+                          padding: EdgeInsets.fromLTRB(
+                            px,
+                            h * 0.02,
+                            px,
+                            h * 0.03,
                           ),
+                          children: [
+                            Row(
+                              children: [
+                                _Stat(
+                                  icon: Icons.star_rounded,
+                                  label: store.rating.toStringAsFixed(1),
+                                  sub: 'التقييم',
+                                  color: Colors.amber,
+                                ),
+                                SizedBox(width: w * 0.025),
+                                _Stat(
+                                  icon: Icons.location_on_outlined,
+                                  label:
+                                      '${store.distanceKm.toStringAsFixed(1)} كم',
+                                  sub: 'المسافة',
+                                  color: AppColors.teal,
+                                ),
+                                SizedBox(width: w * 0.025),
+                                _Stat(
+                                  icon: Icons.access_time_rounded,
+                                  label: 'مفتوح',
+                                  sub: 'الآن',
+                                  color: AppColors.orange,
+                                ),
+                              ],
+                            ),
+                            SizedBox(height: h * 0.02),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _ActionBtn(
+                                    label: isFollowing ? 'متابَع ✓' : 'متابعة',
+                                    filled: true,
+                                    color: isFollowing
+                                        ? AppColors.teal
+                                        : AppColors.navy,
+                                    onTap: () => _toggleFollow(isFollowing),
+                                  ),
+                                ),
+                                SizedBox(width: w * 0.025),
+                                Expanded(
+                                  child: _ActionBtn(
+                                    label: 'تواصل',
+                                    filled: false,
+                                    icon: Icons.chat_bubble_outline_rounded,
+                                    onTap: _contactStore,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            SizedBox(height: h * 0.025),
+                            Text(
+                              'عن المتجر',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            SizedBox(height: h * 0.008),
+                            Text(
+                              'متجر ${store.category} يقدم عروض وخدمات مميزة. يمكنك إضافة وصف حقيقي من لوحة التاجر لاحقاً.',
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                height: 1.5,
+                                color: cs.onSurface.withOpacity(0.65),
+                              ),
+                            ),
+                            SizedBox(height: h * 0.012),
+                            Wrap(
+                              spacing: w * 0.02,
+                              runSpacing: h * 0.008,
+                              children:
+                                  [
+                                        'جلسات مريحة',
+                                        'مناسب للعمل',
+                                        'Wi-Fi',
+                                        'إنترنت سريع',
+                                      ]
+                                      .map(
+                                        (t) => Container(
+                                          padding: EdgeInsets.symmetric(
+                                            horizontal: w * 0.03,
+                                            vertical: h * 0.006,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: AppColors.teal.withOpacity(
+                                              isLight ? 0.06 : 0.1,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              h * 0.012,
+                                            ),
+                                            border: Border.all(
+                                              color: AppColors.teal.withOpacity(
+                                                0.1,
+                                              ),
+                                            ),
+                                          ),
+                                          child: Text(
+                                            t,
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                                  color: AppColors.teal,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                            ),
+                            SizedBox(height: h * 0.025),
+                            _Tabs(
+                              current: _tab,
+                              onChanged: (i) => setState(() => _tab = i),
+                            ),
+                            SizedBox(height: h * 0.015),
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 250),
+                              switchInCurve: Curves.easeOut,
+                              child: _tab == 0
+                                  ? _ReelsGrid(
+                                      key: const ValueKey(0),
+                                      reels: storeReels,
+                                      onOpen: _openReels,
+                                    )
+                                  : _tab == 1
+                                  ? _Products(
+                                      key: const ValueKey(1),
+                                      products: storeProducts,
+                                      onTap: _openProduct,
+                                    )
+                                  : _Reviews(key: const ValueKey(2)),
+                            ),
+                          ],
                         ),
                       ),
-
-                      SizedBox(height: height * 0.024),
-
-                      const _SectionTitle(title: 'مميزات المتجر'),
-                      SizedBox(height: height * 0.012),
-                      const _StoreTagsRow(),
-
-                      SizedBox(height: height * 0.024),
-
-                      _StoreTabs(
-                        currentIndex: _currentTabIndex,
-                        onChanged: (i) => setState(() => _currentTabIndex = i),
-                      ),
-                      SizedBox(height: height * 0.016),
-
-                      if (_currentTabIndex == 0)
-                        _StoreReelsPlaceholder(store: store)
-                      else if (_currentTabIndex == 1)
-                        _StoreProductsSection(
-                          products: storeProducts,
-                          onProductTap: _openProduct,
-                          onExplore: () {
-                            MainShellTabs.goExplore();
-                            context.go('/app');
-                          },
-                        )
-                      else
-                        const _StoreReviewsSection(),
-
-                      SizedBox(height: height * 0.030),
-                    ],
+                    ),
                   ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ================================================================
+
+class _IconBtn extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+  const _IconBtn({required this.icon, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final h = MediaQuery.sizeOf(context).height;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: EdgeInsets.all(h * 0.01),
+        decoration: BoxDecoration(
+          color: Colors.white.withOpacity(0.12),
+          borderRadius: BorderRadius.circular(h * 0.012),
+        ),
+        child: Icon(icon, color: Colors.white, size: h * 0.022),
+      ),
+    );
+  }
+}
+
+class _Stat extends StatelessWidget {
+  final IconData icon;
+  final String label, sub;
+  final Color color;
+  const _Stat({
+    required this.icon,
+    required this.label,
+    required this.sub,
+    required this.color,
+  });
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isLight = theme.brightness == Brightness.light;
+    final h = MediaQuery.sizeOf(context).height;
+    final w = MediaQuery.sizeOf(context).width;
+    return Expanded(
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: w * 0.02,
+          vertical: h * 0.012,
+        ),
+        decoration: BoxDecoration(
+          color: isLight
+              ? theme.cardColor
+              : cs.surfaceContainerHighest.withOpacity(0.1),
+          borderRadius: BorderRadius.circular(h * 0.016),
+          border: Border.all(color: cs.outline.withOpacity(0.06)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: EdgeInsets.all(h * 0.006),
+              decoration: BoxDecoration(
+                color: color.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(h * 0.008),
+              ),
+              child: Icon(icon, size: h * 0.018, color: color),
+            ),
+            SizedBox(width: w * 0.015),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    sub,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: cs.onSurface.withOpacity(0.45),
+                      fontSize: h * 0.012,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ActionBtn extends StatefulWidget {
+  final String label;
+  final bool filled;
+  final Color? color;
+  final IconData? icon;
+  final VoidCallback onTap;
+  const _ActionBtn({
+    required this.label,
+    required this.filled,
+    this.color,
+    this.icon,
+    required this.onTap,
+  });
+  @override
+  State<_ActionBtn> createState() => _ActionBtnState();
+}
+
+class _ActionBtnState extends State<_ActionBtn> {
+  double _scale = 1.0;
+  @override
+  Widget build(BuildContext context) {
+    final h = MediaQuery.sizeOf(context).height;
+    final w = MediaQuery.sizeOf(context).width;
+    final theme = Theme.of(context);
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _scale = 0.96),
+      onTapUp: (_) => setState(() => _scale = 1.0),
+      onTapCancel: () => setState(() => _scale = 1.0),
+      onTap: () {
+        HapticFeedback.lightImpact();
+        widget.onTap();
+      },
+      child: AnimatedScale(
+        scale: _scale,
+        duration: const Duration(milliseconds: 100),
+        child: Container(
+          height: h * 0.052,
+          decoration: BoxDecoration(
+            color: widget.filled
+                ? (widget.color ?? AppColors.navy)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(h * 0.016),
+            border: widget.filled
+                ? null
+                : Border.all(color: AppColors.navy.withOpacity(0.3)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (widget.icon != null) ...[
+                Icon(
+                  widget.icon,
+                  size: h * 0.02,
+                  color: widget.filled ? Colors.white : AppColors.navy,
+                ),
+                SizedBox(width: w * 0.015),
+              ],
+              Text(
+                widget.label,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: widget.filled ? Colors.white : AppColors.navy,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ],
@@ -293,337 +669,233 @@ class _StoreProfileScreenState extends ConsumerState<StoreProfileScreen> {
   }
 }
 
-/// Header المتجر
-class _StoreHeader extends StatelessWidget {
-  final StoreModel store;
-  final bool isFavorite;
-  final VoidCallback onBack;
-  final VoidCallback onToggleFavorite;
-  final VoidCallback onShare;
-
-  const _StoreHeader({
-    required this.store,
-    required this.isFavorite,
-    required this.onBack,
-    required this.onToggleFavorite,
-    required this.onShare,
-  });
-
+class _Tabs extends StatelessWidget {
+  final int current;
+  final ValueChanged<int> onChanged;
+  const _Tabs({required this.current, required this.onChanged});
   @override
   Widget build(BuildContext context) {
+    final h = MediaQuery.sizeOf(context).height;
+    final cs = Theme.of(context).colorScheme;
     final theme = Theme.of(context);
-    final size = MediaQuery.sizeOf(context);
-    final width = size.width;
-    final height = size.height;
-
-    final headerHeight = height * 0.22;
-
+    final isLight = theme.brightness == Brightness.light;
+    final tabs = ['ريلز', 'المنتجات', 'التقييمات'];
     return Container(
-      height: headerHeight,
-      width: double.infinity,
+      padding: EdgeInsets.all(h * 0.004),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [store.color, AppColors.navy.withOpacity(0.95)],
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
-        ),
+        color: cs.surfaceContainerHighest.withOpacity(isLight ? 0.35 : 0.08),
+        borderRadius: BorderRadius.circular(h * 0.016),
       ),
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: width * 0.06,
-          vertical: height * 0.02,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: Row(
+        children: List.generate(tabs.length, (i) {
+          final sel = current == i;
+          return Expanded(
+            child: GestureDetector(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                onChanged(i);
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: EdgeInsets.symmetric(vertical: h * 0.009),
+                decoration: BoxDecoration(
+                  color: sel ? AppColors.teal : Colors.transparent,
+                  borderRadius: BorderRadius.circular(h * 0.013),
+                ),
+                child: Center(
+                  child: Text(
+                    tabs[i],
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: sel ? Colors.white : cs.onSurface.withOpacity(0.6),
+                      fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+}
+
+class _ReelsGrid extends StatelessWidget {
+  final List<StoreReel> reels;
+  final ValueChanged<int> onOpen;
+  const _ReelsGrid({super.key, required this.reels, required this.onOpen});
+  @override
+  Widget build(BuildContext context) {
+    final h = MediaQuery.sizeOf(context).height;
+    final w = MediaQuery.sizeOf(context).width;
+    if (reels.isEmpty)
+      return _Empty(
+        icon: Icons.videocam_off_outlined,
+        text: 'لا يوجد ريلز حالياً',
+      );
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: reels.length,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: w >= 900 ? 4 : 3,
+        crossAxisSpacing: w * 0.015,
+        mainAxisSpacing: w * 0.015,
+        childAspectRatio: 0.85,
+      ),
+      itemBuilder: (_, i) {
+        final r = reels[i];
+        return GestureDetector(
+          onTap: () => onOpen(i),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(h * 0.016),
+            child: Stack(
+              fit: StackFit.expand,
               children: [
                 Container(
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(.15),
-                    borderRadius: BorderRadius.circular(height * 0.014),
-                  ),
-                  child: IconButton(
-                    icon: const Icon(
-                      Icons.arrow_back_ios_new,
-                      color: Colors.white,
+                    gradient: LinearGradient(
+                      begin: Alignment.topRight,
+                      end: Alignment.bottomLeft,
+                      colors: [
+                        r.thumbColor.withOpacity(0.9),
+                        r.thumbColor.withOpacity(0.5),
+                      ],
                     ),
-                    onPressed: onBack,
                   ),
                 ),
-                Row(
-                  children: [
-                    IconButton(
-                      tooltip: 'مشاركة',
-                      onPressed: onShare,
-                      icon: Icon(
-                        Icons.ios_share_rounded,
-                        color: Colors.white.withOpacity(.92),
-                        size: height * 0.028,
-                      ),
+                Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.transparent,
+                        Colors.black.withOpacity(0.5),
+                      ],
                     ),
-                    Icon(
-                      Icons.storefront_outlined,
-                      color: Colors.white.withOpacity(.92),
-                      size: height * 0.032,
+                  ),
+                ),
+                Positioned(
+                  top: h * 0.008,
+                  right: w * 0.015,
+                  child: Icon(
+                    Icons.play_circle_fill_rounded,
+                    color: Colors.white.withOpacity(0.7),
+                    size: h * 0.02,
+                  ),
+                ),
+                Positioned(
+                  bottom: h * 0.008,
+                  left: w * 0.015,
+                  right: w * 0.015,
+                  child: Text(
+                    r.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      height: 1.2,
                     ),
-                  ],
+                  ),
                 ),
               ],
             ),
-            const Spacer(),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Container(
-                  width: height * 0.065,
-                  height: height * 0.065,
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _Products extends StatelessWidget {
+  final List<StoreProduct> products;
+  final ValueChanged<StoreProduct> onTap;
+  const _Products({super.key, required this.products, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final h = MediaQuery.sizeOf(context).height;
+    final w = MediaQuery.sizeOf(context).width;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    if (products.isEmpty)
+      return _Empty(
+        icon: Icons.inventory_2_outlined,
+        text: 'لا يوجد منتجات حالياً',
+      );
+    return Column(
+      children: products
+          .map(
+            (p) => Padding(
+              padding: EdgeInsets.only(bottom: h * 0.01),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(h * 0.016),
+                onTap: () => onTap(p),
+                child: Container(
+                  padding: EdgeInsets.all(w * 0.035),
                   decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.white.withOpacity(0.08),
-                    border: Border.all(
-                      color: Colors.white.withOpacity(0.4),
-                      width: height * 0.002,
-                    ),
+                    color: theme.cardColor,
+                    borderRadius: BorderRadius.circular(h * 0.016),
+                    border: Border.all(color: cs.outline.withOpacity(0.06)),
                   ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    store.name.isNotEmpty ? store.name.characters.first : '?',
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                SizedBox(width: width * 0.04),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
                     children: [
-                      Text(
-                        store.name,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w800,
-                          fontSize: height * 0.024,
+                      Container(
+                        width: h * 0.055,
+                        height: h * 0.055,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            colors: [
+                              p.color.withOpacity(0.85),
+                              p.color.withOpacity(0.5),
+                            ],
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          p.name.isNotEmpty ? p.name[0] : '?',
+                          style: theme.textTheme.bodyLarge?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
-                      SizedBox(height: height * 0.004),
+                      SizedBox(width: w * 0.03),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              p.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            SizedBox(height: h * 0.003),
+                            Text(
+                              p.description,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: cs.onSurface.withOpacity(0.5),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                       Text(
-                        store.category,
+                        '${p.price.toStringAsFixed(2)} د.أ',
                         style: theme.textTheme.bodyMedium?.copyWith(
-                          color: Colors.white.withOpacity(.88),
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.teal,
                         ),
                       ),
                     ],
                   ),
-                ),
-                InkWell(
-                  onTap: onToggleFavorite,
-                  borderRadius: BorderRadius.circular(999),
-                  child: Container(
-                    padding: EdgeInsets.all(height * 0.008),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.25),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      isFavorite
-                          ? Icons.favorite
-                          : Icons.favorite_border_rounded,
-                      color: isFavorite ? Colors.redAccent : Colors.white,
-                      size: height * 0.026,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _StoreStatsRow extends StatelessWidget {
-  final StoreModel store;
-
-  const _StoreStatsRow({required this.store});
-
-  @override
-  Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final width = size.width;
-
-    return Row(
-      children: [
-        _StatChip(
-          icon: Icons.star_rounded,
-          label: store.rating.toStringAsFixed(1),
-          subtitle: 'التقييم',
-          color: Colors.amber,
-        ),
-        SizedBox(width: width * 0.04),
-        _StatChip(
-          icon: Icons.place_outlined,
-          label: '${store.distanceKm.toStringAsFixed(1)} كم',
-          subtitle: 'المسافة',
-          color: AppColors.teal,
-        ),
-        SizedBox(width: width * 0.04),
-        const _StatChip(
-          icon: Icons.access_time_rounded,
-          label: 'مفتوح',
-          subtitle: 'الوقت الآن',
-          color: AppColors.orange,
-        ),
-      ],
-    );
-  }
-}
-
-class _StatChip extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String subtitle;
-  final Color color;
-
-  const _StatChip({
-    required this.icon,
-    required this.label,
-    required this.subtitle,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final size = MediaQuery.sizeOf(context);
-    final width = size.width;
-    final height = size.height;
-
-    return Expanded(
-      child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: width * 0.02,
-          vertical: height * 0.010,
-        ),
-        decoration: BoxDecoration(
-          color: theme.cardColor,
-          borderRadius: BorderRadius.circular(height * 0.018),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(
-                theme.brightness == Brightness.light ? 0.04 : 0.20,
-              ),
-              blurRadius: height * 0.018,
-              offset: Offset(0, height * 0.008),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: height * 0.032,
-              height: height * 0.032,
-              decoration: BoxDecoration(
-                color: color.withOpacity(.12),
-                borderRadius: BorderRadius.circular(height * 0.012),
-              ),
-              alignment: Alignment.center,
-              child: Icon(icon, size: height * 0.020, color: color),
-            ),
-            SizedBox(width: width * 0.016),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                SizedBox(height: height * 0.002),
-                Text(
-                  subtitle,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.textTheme.bodySmall?.color?.withOpacity(0.7),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SectionTitle extends StatelessWidget {
-  final String title;
-
-  const _SectionTitle({required this.title});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final size = MediaQuery.sizeOf(context);
-    final height = size.height;
-
-    return Row(
-      children: [
-        Container(
-          width: height * 0.010,
-          height: height * 0.010,
-          decoration: BoxDecoration(
-            color: AppColors.teal,
-            borderRadius: BorderRadius.circular(999),
-          ),
-        ),
-        SizedBox(width: size.width * 0.018),
-        Text(
-          title,
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: AppColors.navy,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _StoreTagsRow extends StatelessWidget {
-  const _StoreTagsRow();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final size = MediaQuery.sizeOf(context);
-    final height = size.height;
-    final width = size.width;
-
-    final tags = ['جلسات مريحة', 'مناسب للعمل', 'إنترنت سريع', 'Wi-Fi'];
-
-    return Wrap(
-      spacing: width * 0.020,
-      runSpacing: height * 0.010,
-      children: tags
-          .map(
-            (t) => Container(
-              padding: EdgeInsets.symmetric(
-                horizontal: width * 0.032,
-                vertical: height * 0.006,
-              ),
-              decoration: BoxDecoration(
-                color: AppColors.teal.withOpacity(0.10),
-                borderRadius: BorderRadius.circular(height * 0.016),
-              ),
-              child: Text(
-                t,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: AppColors.navy.withOpacity(0.85),
                 ),
               ),
             ),
@@ -633,426 +905,39 @@ class _StoreTagsRow extends StatelessWidget {
   }
 }
 
-class _StoreTabs extends StatelessWidget {
-  final int currentIndex;
-  final ValueChanged<int> onChanged;
-
-  const _StoreTabs({required this.currentIndex, required this.onChanged});
-
+class _Reviews extends StatelessWidget {
+  const _Reviews({super.key});
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final height = size.height;
-    final width = size.width;
+    final h = MediaQuery.sizeOf(context).height;
+    final w = MediaQuery.sizeOf(context).width;
     final theme = Theme.of(context);
-
-    return Container(
-      padding: EdgeInsets.all(height * 0.004),
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(height * 0.018),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(
-              theme.brightness == Brightness.light ? 0.03 : 0.18,
-            ),
-            blurRadius: height * 0.016,
-            offset: Offset(0, height * 0.006),
-          ),
-        ],
+    final cs = theme.colorScheme;
+    final reviews = [
+      (
+        'أحمد خالد',
+        4.8,
+        'مكان رائع والقهوة ممتازة، الجو هادئ ومناسب للشغل.',
+        'قبل أسبوع',
       ),
-      child: Row(
-        children: [
-          _TabChip(
-            label: 'ريلز المتجر',
-            index: 0,
-            currentIndex: currentIndex,
-            onTap: onChanged,
-          ),
-          SizedBox(width: width * 0.012),
-          _TabChip(
-            label: 'المنتجات',
-            index: 1,
-            currentIndex: currentIndex,
-            onTap: onChanged,
-          ),
-          SizedBox(width: width * 0.012),
-          _TabChip(
-            label: 'التقييمات',
-            index: 2,
-            currentIndex: currentIndex,
-            onTap: onChanged,
-          ),
-        ],
+      (
+        'سارة محمد',
+        4.5,
+        'الخدمة لطيفة جداً، بس في بعض الأوقات بيكون مزدحم.',
+        'قبل 3 أيام',
       ),
-    );
-  }
-}
-
-class _TabChip extends StatelessWidget {
-  final String label;
-  final int index;
-  final int currentIndex;
-  final ValueChanged<int> onTap;
-
-  const _TabChip({
-    required this.label,
-    required this.index,
-    required this.currentIndex,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final height = size.height;
-    final width = size.width;
-    final theme = Theme.of(context);
-
-    final selected = currentIndex == index;
-
-    return Expanded(
-      child: GestureDetector(
-        onTap: () => onTap(index),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: EdgeInsets.symmetric(
-            horizontal: width * 0.018,
-            vertical: height * 0.008,
-          ),
-          decoration: BoxDecoration(
-            color: selected
-                ? AppColors.teal.withOpacity(0.15)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(height * 0.014),
-          ),
-          child: Center(
-            child: Text(
-              label,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? AppColors.navy : theme.hintColor,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StoreReelsPlaceholder extends StatelessWidget {
-  final StoreModel store;
-
-  const _StoreReelsPlaceholder({required this.store});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final size = MediaQuery.sizeOf(context);
-    final height = size.height;
-    final width = size.width;
-
-    return Container(
-      width: double.infinity,
-      padding: EdgeInsets.all(width * 0.04),
-      decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(height * 0.018),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'ريلز المتجر',
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          SizedBox(height: height * 0.008),
-          Text(
-            'هنا رح تظهر ريلز المتجر (فيديوهات قصيرة / عروض سريعة) لما نربطها لاحقاً مع نظام المحتوى.',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.textTheme.bodyMedium?.color?.withOpacity(0.8),
-            ),
-          ),
-          SizedBox(height: height * 0.016),
-          Container(
-            height: height * 0.18,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(height * 0.018),
-              gradient: LinearGradient(
-                colors: [
-                  store.color.withOpacity(0.9),
-                  store.color.withOpacity(0.6),
-                ],
-                begin: Alignment.topRight,
-                end: Alignment.bottomLeft,
-              ),
-            ),
-            child: Center(
-              child: Icon(
-                Icons.play_circle_outline_rounded,
-                color: Colors.white,
-                size: height * 0.06,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// ✅ منتجات: List على الموبايل + Grid على الشاشات الواسعة + Empty state محترم
-class _StoreProductsSection extends StatelessWidget {
-  final List<StoreProduct> products;
-  final ValueChanged<StoreProduct> onProductTap;
-  final VoidCallback onExplore;
-
-  const _StoreProductsSection({
-    required this.products,
-    required this.onProductTap,
-    required this.onExplore,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final size = MediaQuery.sizeOf(context);
-    final height = size.height;
-    final width = size.width;
-
-    if (products.isEmpty) {
-      return Container(
-        width: double.infinity,
-        padding: EdgeInsets.all(width * 0.05),
-        decoration: BoxDecoration(
-          color: theme.cardColor,
-          borderRadius: BorderRadius.circular(height * 0.018),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const _SectionTitle(title: 'منتجات المتجر'),
-            SizedBox(height: height * 0.010),
-            Text(
-              'لا يوجد منتجات مضافة لهذا المتجر حالياً.',
-              style: theme.textTheme.bodyMedium,
-            ),
-            SizedBox(height: height * 0.014),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton(
-                onPressed: onExplore,
-                child: const Text('استكشف متاجر أخرى'),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final isWide = width >= 900;
-    final crossAxisCount = width >= 1200 ? 3 : 2;
-
+    ];
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const _SectionTitle(title: 'منتجات المتجر'),
-        SizedBox(height: height * 0.012),
-
-        if (!isWide)
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: products.length,
-            separatorBuilder: (_, __) => SizedBox(height: height * 0.010),
-            itemBuilder: (context, index) {
-              final product = products[index];
-              return _ProductRowCard(
-                product: product,
-                onTap: () => onProductTap(product),
-              );
-            },
-          )
-        else
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: products.length,
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: crossAxisCount,
-              mainAxisSpacing: height * 0.012,
-              crossAxisSpacing: width * 0.03,
-              childAspectRatio: 2.35,
-            ),
-            itemBuilder: (context, index) {
-              final product = products[index];
-              return _ProductRowCard(
-                product: product,
-                onTap: () => onProductTap(product),
-              );
-            },
-          ),
-      ],
-    );
-  }
-}
-
-class _ProductRowCard extends StatelessWidget {
-  final StoreProduct product;
-  final VoidCallback onTap;
-
-  const _ProductRowCard({required this.product, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final size = MediaQuery.sizeOf(context);
-    final height = size.height;
-    final width = size.width;
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(height * 0.018),
-      child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: width * 0.04,
-          vertical: height * 0.012,
-        ),
-        decoration: BoxDecoration(
-          color: theme.cardColor,
-          borderRadius: BorderRadius.circular(height * 0.018),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(
-                theme.brightness == Brightness.light ? 0.03 : 0.18,
-              ),
-              blurRadius: height * 0.014,
-              offset: Offset(0, height * 0.006),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: height * 0.06,
-              height: height * 0.06,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(
-                  colors: [
-                    product.color.withOpacity(0.9),
-                    product.color.withOpacity(0.6),
-                  ],
-                  begin: Alignment.topRight,
-                  end: Alignment.bottomLeft,
-                ),
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                product.name.isNotEmpty ? product.name.characters.first : '?',
-                style: theme.textTheme.bodyLarge?.copyWith(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-            SizedBox(width: width * 0.03),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    product.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  SizedBox(height: height * 0.004),
-                  Text(
-                    product.description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.textTheme.bodySmall?.color?.withOpacity(0.7),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(width: width * 0.02),
-            Text(
-              '${product.price.toStringAsFixed(2)} د.أ',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _StoreReviewsSection extends StatelessWidget {
-  const _StoreReviewsSection();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final size = MediaQuery.sizeOf(context);
-    final height = size.height;
-    final width = size.width;
-
-    final reviews = _dummyReviews;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const _SectionTitle(title: 'التقييمات'),
-        SizedBox(height: height * 0.012),
-        if (reviews.isEmpty)
-          Container(
-            width: double.infinity,
-            padding: EdgeInsets.all(width * 0.04),
-            decoration: BoxDecoration(
-              color: theme.cardColor,
-              borderRadius: BorderRadius.circular(height * 0.018),
-            ),
-            child: Text(
-              'لم يتم إضافة أي تقييمات لهذا المتجر بعد.',
-              style: theme.textTheme.bodyMedium,
-            ),
-          )
-        else
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: reviews.length,
-            separatorBuilder: (_, __) => SizedBox(height: height * 0.010),
-            itemBuilder: (context, index) {
-              final r = reviews[index];
-              return Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: width * 0.04,
-                  vertical: height * 0.012,
-                ),
+      children: reviews
+          .map(
+            (r) => Padding(
+              padding: EdgeInsets.only(bottom: h * 0.01),
+              child: Container(
+                padding: EdgeInsets.all(w * 0.035),
                 decoration: BoxDecoration(
                   color: theme.cardColor,
-                  borderRadius: BorderRadius.circular(height * 0.018),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(
-                        theme.brightness == Brightness.light ? 0.03 : 0.18,
-                      ),
-                      blurRadius: height * 0.014,
-                      offset: Offset(0, height * 0.006),
-                    ),
-                  ],
+                  borderRadius: BorderRadius.circular(h * 0.016),
+                  border: Border.all(color: cs.outline.withOpacity(0.06)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1060,99 +945,152 @@ class _StoreReviewsSection extends StatelessWidget {
                     Row(
                       children: [
                         CircleAvatar(
-                          radius: height * 0.020,
-                          backgroundColor: AppColors.teal.withOpacity(0.12),
+                          radius: h * 0.018,
+                          backgroundColor: AppColors.teal.withOpacity(0.1),
                           child: Text(
-                            r.userName.isNotEmpty
-                                ? r.userName.characters.first
-                                : 'U',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.bold,
+                            r.$1[0],
+                            style: theme.textTheme.bodySmall?.copyWith(
                               color: AppColors.teal,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
                         ),
-                        SizedBox(width: width * 0.02),
+                        SizedBox(width: w * 0.02),
                         Expanded(
                           child: Text(
-                            r.userName,
+                            r.$1,
                             style: theme.textTheme.bodyMedium?.copyWith(
                               fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.star_rounded,
-                              color: Colors.amber,
-                              size: 18,
-                            ),
-                            SizedBox(width: width * 0.006),
-                            Text(
-                              r.rating.toStringAsFixed(1),
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
+                        Icon(
+                          Icons.star_rounded,
+                          color: Colors.amber,
+                          size: h * 0.018,
+                        ),
+                        SizedBox(width: w * 0.005),
+                        Text(
+                          r.$2.toStringAsFixed(1),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ],
                     ),
-                    SizedBox(height: height * 0.006),
+                    SizedBox(height: h * 0.008),
                     Text(
-                      r.comment,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.textTheme.bodyMedium?.color?.withOpacity(
-                          0.9,
-                        ),
+                      r.$3,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: cs.onSurface.withOpacity(0.65),
                         height: 1.4,
                       ),
                     ),
-                    SizedBox(height: height * 0.004),
+                    SizedBox(height: h * 0.005),
                     Text(
-                      r.dateLabel,
+                      r.$4,
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.textTheme.bodySmall?.color?.withOpacity(
-                          0.7,
-                        ),
+                        color: cs.onSurface.withOpacity(0.35),
+                        fontSize: h * 0.012,
                       ),
                     ),
                   ],
                 ),
-              );
-            },
-          ),
-      ],
+              ),
+            ),
+          )
+          .toList(),
     );
   }
 }
 
-class _Review {
-  final String userName;
-  final double rating;
-  final String comment;
-  final String dateLabel;
-
-  _Review({
-    required this.userName,
-    required this.rating,
-    required this.comment,
-    required this.dateLabel,
-  });
+class _Empty extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const _Empty({required this.icon, required this.text});
+  @override
+  Widget build(BuildContext context) {
+    final h = MediaQuery.sizeOf(context).height;
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: h * 0.05),
+      child: Column(
+        children: [
+          Icon(icon, size: h * 0.05, color: cs.onSurface.withOpacity(0.2)),
+          SizedBox(height: h * 0.012),
+          Text(
+            text,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: cs.onSurface.withOpacity(0.4),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
-final List<_Review> _dummyReviews = [
-  _Review(
-    userName: 'أحمد خالد',
-    rating: 4.8,
-    comment: 'مكان رائع والقهوة ممتازة، الجو هادئ ومناسب للشغل.',
-    dateLabel: 'قبل أسبوع',
-  ),
-  _Review(
-    userName: 'سارة محمد',
-    rating: 4.5,
-    comment: 'الخدمة لطيفة جداً، بس في بعض الأوقات بيكون المكان مزدحم.',
-    dateLabel: 'قبل 3 أيام',
-  ),
-];
+class _StoreBgPainter extends CustomPainter {
+  final double progress;
+  final Brightness brightness;
+  final Color storeColor;
+  _StoreBgPainter({
+    required this.progress,
+    required this.brightness,
+    required this.storeColor,
+  });
+  @override
+  void paint(Canvas canvas, Size size) {
+    final isLight = brightness == Brightness.light;
+    final w = size.width;
+    final h = size.height;
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, w, h),
+      Paint()..color = isLight ? Colors.white : const Color(0xFF050816),
+    );
+    final bx = w * (0.8 + sin(progress * pi) * 0.06);
+    final by = h * (0.03 + sin(progress * pi * 0.6) * 0.02);
+    canvas.drawCircle(
+      Offset(bx, by),
+      w * 0.35,
+      Paint()
+        ..shader =
+            RadialGradient(
+              colors: [
+                storeColor.withOpacity(isLight ? 0.04 : 0.07),
+                Colors.transparent,
+              ],
+            ).createShader(
+              Rect.fromCircle(center: Offset(bx, by), radius: w * 0.35),
+            ),
+    );
+    final b2x = w * (0.15 + cos(progress * pi * 0.5) * 0.04);
+    final b2y = h * (0.55 + sin(progress * pi * 0.3) * 0.03);
+    canvas.drawCircle(
+      Offset(b2x, b2y),
+      w * 0.3,
+      Paint()
+        ..shader =
+            RadialGradient(
+              colors: [
+                AppColors.teal.withOpacity(isLight ? 0.03 : 0.04),
+                Colors.transparent,
+              ],
+            ).createShader(
+              Rect.fromCircle(center: Offset(b2x, b2y), radius: w * 0.3),
+            ),
+    );
+    final dp = Paint()..color = storeColor.withOpacity(isLight ? 0.03 : 0.02);
+    final rng = Random(42);
+    for (int i = 0; i < 4; i++)
+      canvas.drawCircle(
+        Offset(rng.nextDouble() * w, rng.nextDouble() * h * 0.3),
+        w * (0.003 + rng.nextDouble() * 0.005),
+        dp,
+      );
+  }
+
+  @override
+  bool shouldRepaint(covariant _StoreBgPainter o) =>
+      o.progress != progress || o.brightness != brightness;
+}

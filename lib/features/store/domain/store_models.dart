@@ -36,6 +36,33 @@ class StoreProduct {
   });
 }
 
+/// ✅ UPDATED: Reels Model (Video) + Stats + subtitle
+class StoreReel {
+  final String id;
+  final String storeId;
+  final String title;
+  final String subtitle; // اختياري
+  final String videoUrl;
+  final Color thumbColor;
+
+  // ✅ stats
+  final int likes;
+  final int saves;
+  final int views;
+
+  const StoreReel({
+    required this.id,
+    required this.storeId,
+    required this.title,
+    this.subtitle = '',
+    required this.videoUrl,
+    required this.thumbColor,
+    this.likes = 0,
+    this.saves = 0,
+    this.views = 0,
+  });
+}
+
 /// متاجر تجريبية
 const List<StoreModel> kStores = [
   StoreModel(
@@ -142,5 +169,98 @@ const List<StoreProduct> kStoreProducts = [
     description: 'مغطاة بشرائح بيبروني حارة وجبنة موزاريلا.',
     price: 7.25,
     color: Color(0xFFB71C1C),
+  ),
+];
+
+/// ✅ UPDATED: Reels تجريبية لكل متجر (فيديوهات شغّالة) + stats
+const List<StoreReel> kStoreReels = [
+  // Coffee Mood
+  StoreReel(
+    id: 'reel-coffee-1',
+    storeId: 'coffee-mood',
+    title: 'خصم على المشروبات الباردة ❄️',
+    subtitle: 'لفترة محدودة - تعال جرّب!',
+    videoUrl:
+        'https://flutter.github.io/assets-for-api-docs/assets/videos/bee.mp4',
+    thumbColor: Color(0xFF6A1B9A),
+    likes: 1200,
+    saves: 240,
+    views: 9100,
+  ),
+  StoreReel(
+    id: 'reel-coffee-2',
+    storeId: 'coffee-mood',
+    title: 'سبانيش لاتيه الجديد ☕️',
+    subtitle: 'نكهة قوية + حلاوة خفيفة',
+    videoUrl:
+        'https://flutter.github.io/assets-for-api-docs/assets/videos/butterfly.mp4',
+    thumbColor: Color(0xFF7B1FA2),
+    likes: 860,
+    saves: 180,
+    views: 6400,
+  ),
+  StoreReel(
+    id: 'reel-coffee-3',
+    storeId: 'coffee-mood',
+    title: 'جلسات هادئة للشغل 💻',
+    subtitle: 'Wi-Fi سريع وجو رايق',
+    videoUrl:
+        'https://flutter.github.io/assets-for-api-docs/assets/videos/bee.mp4',
+    thumbColor: Color(0xFF8E24AA),
+    likes: 540,
+    saves: 90,
+    views: 4100,
+  ),
+
+  // Fit Zone
+  StoreReel(
+    id: 'reel-fit-1',
+    storeId: 'fit-zone',
+    title: 'اشتراك + شهر مجاناً ✅',
+    subtitle: 'لا تفوّت العرض',
+    videoUrl:
+        'https://flutter.github.io/assets-for-api-docs/assets/videos/butterfly.mp4',
+    thumbColor: Color(0xFF1B5E20),
+    likes: 390,
+    saves: 70,
+    views: 2600,
+  ),
+  StoreReel(
+    id: 'reel-fit-2',
+    storeId: 'fit-zone',
+    title: 'حصص زومبا اليوم 🔥',
+    subtitle: 'على الساعة 6 مساءً',
+    videoUrl:
+        'https://flutter.github.io/assets-for-api-docs/assets/videos/bee.mp4',
+    thumbColor: Color(0xFF2E7D32),
+    likes: 220,
+    saves: 40,
+    views: 1800,
+  ),
+
+  // Pizza House
+  StoreReel(
+    id: 'reel-pizza-1',
+    storeId: 'pizza-house',
+    title: 'عرض العائلة 🍕',
+    subtitle: '2 بيتزا + مشروبات + صوصات',
+    videoUrl:
+        'https://flutter.github.io/assets-for-api-docs/assets/videos/bee.mp4',
+    thumbColor: Color(0xFFD32F2F),
+    likes: 740,
+    saves: 130,
+    views: 5200,
+  ),
+  StoreReel(
+    id: 'reel-pizza-2',
+    storeId: 'pizza-house',
+    title: 'بيتزا مارجريتا طازة 😋',
+    subtitle: 'جبنة موزاريلا طازجة',
+    videoUrl:
+        'https://flutter.github.io/assets-for-api-docs/assets/videos/butterfly.mp4',
+    thumbColor: Color(0xFFC62828),
+    likes: 610,
+    saves: 115,
+    views: 4600,
   ),
 ];

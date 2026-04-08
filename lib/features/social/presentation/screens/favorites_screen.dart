@@ -1,18 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:shoofha/core/responsive/responsive.dart';
 import 'package:shoofha/core/theme/app_colors.dart';
 import 'package:shoofha/features/main_shell/presentation/main_shell.dart';
 
-class FavoritesScreen extends StatefulWidget {
+// ✅ Real stores + favorites provider
+import 'package:shoofha/features/store/domain/store_models.dart';
+import 'package:shoofha/features/social/application/reactions_controller.dart';
+
+class FavoritesScreen extends ConsumerStatefulWidget {
   const FavoritesScreen({super.key});
 
   @override
-  State<FavoritesScreen> createState() => _FavoritesScreenState();
+  ConsumerState<FavoritesScreen> createState() => _FavoritesScreenState();
 }
 
-class _FavoritesScreenState extends State<FavoritesScreen>
+class _FavoritesScreenState extends ConsumerState<FavoritesScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   String _query = '';
@@ -51,9 +56,18 @@ class _FavoritesScreenState extends State<FavoritesScreen>
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
 
+    // ✅ Stores favorites from provider
+    final favoriteStoreIds = ref.watch(
+      reactionsControllerProvider.select((s) => s.favoriteStoreIds),
+    );
+
+    final favStores = kStores
+        .where((s) => favoriteStoreIds.contains(s.id))
+        .toList(growable: false);
+
+    // ⚠️ لسا Dummy (لحد ما تربطهم بريلز/منتجات حقيقية)
     final favOffers = _dummyOffers;
     final favProducts = _dummyProducts;
-    final favStores = _dummyStores;
 
     bool matches(String text) {
       final q = _query.trim().toLowerCase();
@@ -134,7 +148,7 @@ class _FavoritesScreenState extends State<FavoritesScreen>
                 child: TabBarView(
                   controller: _tabController,
                   children: [
-                    // ===== Offers (✅ Grid مربعات) =====
+                    // ===== Offers (Dummy حالياً) =====
                     Padding(
                       padding: EdgeInsets.symmetric(
                         horizontal: w * 0.06,
@@ -154,7 +168,7 @@ class _FavoritesScreenState extends State<FavoritesScreen>
                           : _OffersGrid(offers: filteredOffers),
                     ),
 
-                    // ===== Products =====
+                    // ===== Products (Dummy حالياً) =====
                     Padding(
                       padding: EdgeInsets.symmetric(
                         horizontal: w * 0.06,
@@ -174,7 +188,7 @@ class _FavoritesScreenState extends State<FavoritesScreen>
                           : _ProductsGrid(products: filteredProducts),
                     ),
 
-                    // ===== Stores =====
+                    // ===== Stores (✅ حقيقي) =====
                     Padding(
                       padding: EdgeInsets.symmetric(
                         horizontal: w * 0.06,
@@ -183,10 +197,10 @@ class _FavoritesScreenState extends State<FavoritesScreen>
                       child: filteredStores.isEmpty
                           ? _EmptyState(
                               title: _query.trim().isEmpty
-                                  ? 'ما بتتابع متاجر حالياً'
+                                  ? 'ما عندك متاجر بالمفضلة'
                                   : 'ما لقينا متاجر',
                               subtitle: _query.trim().isEmpty
-                                  ? 'تابع متاجر لتحصل على عروضهم أول بأول.'
+                                  ? 'اضغط ❤️ على متجر عشان يظهر هون.'
                                   : 'جرّب كلمة ثانية أو امسح البحث.',
                               ctaText: 'استكشف المتاجر',
                               onCta: () => _goExplore(context),
@@ -428,7 +442,94 @@ class _EmptyState extends StatelessWidget {
   }
 }
 
-// ======================= Offers (✅ Grid مربعات) =======================
+// ======================= Stores (✅ حقيقي) =======================
+
+class _StoreTile extends StatelessWidget {
+  final StoreModel store;
+
+  const _StoreTile({required this.store});
+
+  @override
+  Widget build(BuildContext context) {
+    final w = Responsive.width(context);
+    final cs = Theme.of(context).colorScheme;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: () => context.pushNamed('store', pathParameters: {'id': store.id}),
+      child: Ink(
+        padding: EdgeInsets.all(w * 0.03),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          color: cs.surface,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.04),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: w * 0.055,
+              child: Text(
+                store.name.isNotEmpty ? store.name.characters.first : '?',
+                style: TextStyle(
+                  fontSize: w * 0.05,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            SizedBox(width: w * 0.03),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    store.name,
+                    style: TextStyle(
+                      fontSize: w * 0.038,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  SizedBox(height: w * 0.005),
+                  Row(
+                    children: [
+                      Text(
+                        store.category,
+                        style: TextStyle(
+                          fontSize: w * 0.032,
+                          color: cs.onSurface.withOpacity(0.7),
+                        ),
+                      ),
+                      SizedBox(width: w * 0.02),
+                      Icon(
+                        Icons.location_on_outlined,
+                        size: w * 0.04,
+                        color: cs.onSurface.withOpacity(0.7),
+                      ),
+                      Text(
+                        '${store.distanceKm.toStringAsFixed(1)} كم',
+                        style: TextStyle(
+                          fontSize: w * 0.032,
+                          color: cs.onSurface.withOpacity(0.7),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ======================= Dummy data (Offers/Products) =======================
 
 class _FavoriteOffer {
   final String id;
@@ -474,7 +575,7 @@ class _OffersGrid extends StatelessWidget {
         crossAxisCount: cols,
         mainAxisSpacing: h * 0.014,
         crossAxisSpacing: w * 0.03,
-        childAspectRatio: 1, // ✅ مربعات
+        childAspectRatio: 1,
       ),
       itemBuilder: (context, index) {
         final offer = offers[index];
@@ -496,9 +597,8 @@ class _OfferSquareCard extends StatelessWidget {
 
     return InkWell(
       borderRadius: BorderRadius.circular(16),
-      onTap: () {
-        context.pushNamed('store', pathParameters: {'id': offer.storeId});
-      },
+      onTap: () =>
+          context.pushNamed('store', pathParameters: {'id': offer.storeId}),
       child: Ink(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),
@@ -538,8 +638,6 @@ class _OfferSquareCard extends StatelessWidget {
                   ),
                 ),
               ),
-
-              // play icon
               Center(
                 child: Container(
                   padding: EdgeInsets.all(w * 0.020),
@@ -555,15 +653,11 @@ class _OfferSquareCard extends StatelessWidget {
                   ),
                 ),
               ),
-
-              // badge
               Positioned(
                 top: w * 0.025,
                 left: w * 0.025,
                 child: _MiniBadge(text: offer.badge),
               ),
-
-              // bottom text
               Positioned(
                 right: w * 0.03,
                 left: w * 0.03,
@@ -629,8 +723,6 @@ class _MiniBadge extends StatelessWidget {
     );
   }
 }
-
-// ======================= Products =======================
 
 class _FavoriteProduct {
   final String id;
@@ -698,9 +790,10 @@ class _ProductCard extends StatelessWidget {
 
     return InkWell(
       borderRadius: BorderRadius.circular(16),
-      onTap: () {
-        context.pushNamed('product', pathParameters: {'id': product.productId});
-      },
+      onTap: () => context.pushNamed(
+        'product',
+        pathParameters: {'id': product.productId},
+      ),
       child: Ink(
         decoration: BoxDecoration(
           color: cs.surface,
@@ -778,111 +871,6 @@ class _ProductCard extends StatelessWidget {
   }
 }
 
-// ======================= Stores =======================
-
-class _FavoriteStore {
-  final String id;
-  final String name;
-  final String category;
-  final double distanceKm;
-
-  _FavoriteStore({
-    required this.id,
-    required this.name,
-    required this.category,
-    required this.distanceKm,
-  });
-}
-
-class _StoreTile extends StatelessWidget {
-  final _FavoriteStore store;
-
-  const _StoreTile({required this.store});
-
-  @override
-  Widget build(BuildContext context) {
-    final w = Responsive.width(context);
-    final cs = Theme.of(context).colorScheme;
-
-    return InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: () {
-        context.pushNamed('store', pathParameters: {'id': store.id});
-      },
-      child: Ink(
-        padding: EdgeInsets.all(w * 0.03),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          color: cs.surface,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.04),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            CircleAvatar(
-              radius: w * 0.055,
-              child: Text(
-                store.name.isNotEmpty ? store.name.characters.first : '?',
-                style: TextStyle(
-                  fontSize: w * 0.05,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-            SizedBox(width: w * 0.03),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    store.name,
-                    style: TextStyle(
-                      fontSize: w * 0.038,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  SizedBox(height: w * 0.005),
-                  Row(
-                    children: [
-                      Text(
-                        store.category,
-                        style: TextStyle(
-                          fontSize: w * 0.032,
-                          color: cs.onSurface.withOpacity(0.7),
-                        ),
-                      ),
-                      SizedBox(width: w * 0.02),
-                      Icon(
-                        Icons.location_on_outlined,
-                        size: w * 0.04,
-                        color: cs.onSurface.withOpacity(0.7),
-                      ),
-                      Text(
-                        '${store.distanceKm.toStringAsFixed(1)} كم',
-                        style: TextStyle(
-                          fontSize: w * 0.032,
-                          color: cs.onSurface.withOpacity(0.7),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ======================= Dummy data =======================
-
 final List<_FavoriteOffer> _dummyOffers = [
   _FavoriteOffer(
     id: 'off1',
@@ -916,20 +904,5 @@ final List<_FavoriteProduct> _dummyProducts = [
     price: 29.0,
     color: const Color(0xFF1976D2),
     productId: 'power-bank',
-  ),
-];
-
-final List<_FavoriteStore> _dummyStores = [
-  _FavoriteStore(
-    id: 'coffee-mood',
-    name: 'Coffee Mood',
-    category: 'كافيه',
-    distanceKm: 1.3,
-  ),
-  _FavoriteStore(
-    id: 'tech-corner',
-    name: 'Tech Corner',
-    category: 'الكترونيات',
-    distanceKm: 4.8,
   ),
 ];

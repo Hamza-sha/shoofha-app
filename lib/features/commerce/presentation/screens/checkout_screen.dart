@@ -19,15 +19,47 @@ class CheckoutScreen extends ConsumerStatefulWidget {
   ConsumerState<CheckoutScreen> createState() => _CheckoutScreenState();
 }
 
-class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
+class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
+    with TickerProviderStateMixin {
   bool _submitting = false;
 
   DeliveryMethod _deliveryMethod = DeliveryMethod.delivery;
   PaymentMethod _paymentMethod = PaymentMethod.cashOnDelivery;
 
-  // ✅ Undo Queue (ذكي + آمن)
   final List<_UndoRemoval> _undoQueue = <_UndoRemoval>[];
   bool _snackShowing = false;
+
+  late final AnimationController _bodyController;
+  late final Animation<double> _bodyOpacity;
+  late final Animation<Offset> _bodySlide;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _bodyController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 600),
+    );
+    _bodyOpacity = Tween<double>(
+      begin: 0.0,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _bodyController, curve: Curves.easeOut));
+    _bodySlide = Tween<Offset>(begin: const Offset(0, 0.03), end: Offset.zero)
+        .animate(
+          CurvedAnimation(parent: _bodyController, curve: Curves.easeOutCubic),
+        );
+
+    Future<void>.delayed(const Duration(milliseconds: 150), () {
+      if (mounted) _bodyController.forward();
+    });
+  }
+
+  @override
+  void dispose() {
+    _bodyController.dispose();
+    super.dispose();
+  }
 
   String _generateOrderId() {
     final ms = DateTime.now().millisecondsSinceEpoch;
@@ -171,261 +203,271 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         ),
 
         /// ===== Body =====
-        body: cartItems.isEmpty
-            ? Center(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: w * 0.1),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'لا يوجد عناصر في السلة لإتمام الطلب.',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
+        body: SlideTransition(
+          position: _bodySlide,
+          child: FadeTransition(
+            opacity: _bodyOpacity,
+            child: cartItems.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: w * 0.1),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'لا يوجد عناصر في السلة لإتمام الطلب.',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          SizedBox(height: h * 0.02),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton(
+                              onPressed: () => _safeBack(context),
+                              child: const Text('الرجوع للسلة'),
+                            ),
+                          ),
+                        ],
                       ),
-                      SizedBox(height: h * 0.02),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton(
-                          onPressed: () => _safeBack(context),
-                          child: const Text('الرجوع للسلة'),
+                    ),
+                  )
+                : SingleChildScrollView(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: w * 0.06,
+                      vertical: h * 0.02,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        /// ===== Delivery Method =====
+                        Text(
+                          'طريقة الاستلام',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      ),
-                    ],
+                        SizedBox(height: h * 0.010),
+
+                        Container(
+                          width: double.infinity,
+                          padding: EdgeInsets.all(w * 0.035),
+                          decoration: BoxDecoration(
+                            color: cs.surface,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: cs.outline.withValues(alpha: 0.25),
+                            ),
+                          ),
+                          child: Column(
+                            children: [
+                              _ChoiceRow(
+                                icon: Icons.local_shipping_outlined,
+                                title: 'توصيل للعنوان',
+                                selected:
+                                    _deliveryMethod == DeliveryMethod.delivery,
+                                onTap: () {
+                                  setState(() {
+                                    _deliveryMethod = DeliveryMethod.delivery;
+                                  });
+                                },
+                              ),
+                              SizedBox(height: h * 0.008),
+                              _ChoiceRow(
+                                icon: Icons.store_mall_directory_outlined,
+                                title: 'الاستلام من المتجر',
+                                selected:
+                                    _deliveryMethod == DeliveryMethod.pickup,
+                                onTap: () {
+                                  setState(() {
+                                    _deliveryMethod = DeliveryMethod.pickup;
+                                  });
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        SizedBox(height: h * 0.025),
+
+                        /// ===== Address =====
+                        Text(
+                          _deliveryMethod == DeliveryMethod.delivery
+                              ? 'عنوان التوصيل'
+                              : 'موقع الاستلام',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        SizedBox(height: h * 0.008),
+
+                        if (_deliveryMethod == DeliveryMethod.delivery)
+                          Container(
+                            width: double.infinity,
+                            padding: EdgeInsets.all(w * 0.035),
+                            decoration: BoxDecoration(
+                              color: cs.surface,
+                              borderRadius: BorderRadius.circular(16),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.04),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 3),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.location_on_outlined,
+                                  color: cs.primary,
+                                  size: w * 0.07,
+                                ),
+                                SizedBox(width: w * 0.03),
+                                Expanded(
+                                  child: Text(
+                                    'عمّان، الأردن\nيمكنك لاحقاً ربطه بعنوان المستخدم من البروفايل.',
+                                    style: theme.textTheme.bodyMedium,
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () {
+                                    // TODO
+                                  },
+                                  child: const Text('تعديل'),
+                                ),
+                              ],
+                            ),
+                          )
+                        else
+                          Container(
+                            width: double.infinity,
+                            padding: EdgeInsets.all(w * 0.035),
+                            decoration: BoxDecoration(
+                              color: cs.surface,
+                              borderRadius: BorderRadius.circular(16),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.04),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 3),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.storefront_outlined,
+                                  color: cs.primary,
+                                  size: w * 0.07,
+                                ),
+                                SizedBox(width: w * 0.03),
+                                Expanded(
+                                  child: Text(
+                                    'سيتم تجهيز الطلب للاستلام من المتجر.\n(سيظهر عنوان المتجر الحقيقي لاحقاً)',
+                                    style: theme.textTheme.bodyMedium,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+
+                        SizedBox(height: h * 0.025),
+
+                        /// ===== Products =====
+                        Text(
+                          'المنتجات',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        SizedBox(height: h * 0.010),
+
+                        ...cartItems.map((item) {
+                          final store = kStores.firstWhere(
+                            (s) => s.id == item.product.storeId,
+                            orElse: () => StoreModel(
+                              id: 'unknown',
+                              name: 'متجر',
+                              category: '',
+                              rating: 0,
+                              distanceKm: 0,
+                              color: cs.primary,
+                            ),
+                          );
+
+                          return Padding(
+                            padding: EdgeInsets.only(bottom: h * 0.010),
+                            child: _CheckoutItemTile(
+                              product: item.product,
+                              quantity: item.quantity,
+                              storeName: store.name,
+                              onRemove: () =>
+                                  _removeItemWithUndo(context, item),
+                            ),
+                          );
+                        }),
+
+                        SizedBox(height: h * 0.02),
+
+                        /// ===== Payment =====
+                        Text(
+                          'طريقة الدفع',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        SizedBox(height: h * 0.010),
+
+                        Container(
+                          width: double.infinity,
+                          padding: EdgeInsets.all(w * 0.035),
+                          decoration: BoxDecoration(
+                            color: cs.surface,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: cs.outline.withValues(alpha: 0.25),
+                            ),
+                          ),
+                          child: Column(
+                            children: [
+                              _ChoiceRow(
+                                icon: Icons.payments_outlined,
+                                title: 'الدفع عند الاستلام',
+                                selected:
+                                    _paymentMethod ==
+                                    PaymentMethod.cashOnDelivery,
+                                trailing: Icon(
+                                  Icons.check_circle,
+                                  color: Colors.green.withValues(alpha: 0.95),
+                                ),
+                                onTap: () {
+                                  setState(() {
+                                    _paymentMethod =
+                                        PaymentMethod.cashOnDelivery;
+                                  });
+                                },
+                              ),
+                              SizedBox(height: h * 0.010),
+                              _ChoiceRow(
+                                icon: Icons.credit_card,
+                                title: 'Visa / MasterCard',
+                                subtitle: 'قريباً',
+                                enabled: false,
+                                selected: _paymentMethod == PaymentMethod.visa,
+                                onTap: () {},
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        SizedBox(height: h * 0.03),
+                      ],
+                    ),
                   ),
-                ),
-              )
-            : SingleChildScrollView(
-                padding: EdgeInsets.symmetric(
-                  horizontal: w * 0.06,
-                  vertical: h * 0.02,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    /// ===== Delivery Method =====
-                    Text(
-                      'طريقة الاستلام',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    SizedBox(height: h * 0.010),
-
-                    Container(
-                      width: double.infinity,
-                      padding: EdgeInsets.all(w * 0.035),
-                      decoration: BoxDecoration(
-                        color: cs.surface,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: cs.outline.withValues(alpha: 0.25),
-                        ),
-                      ),
-                      child: Column(
-                        children: [
-                          _ChoiceRow(
-                            icon: Icons.local_shipping_outlined,
-                            title: 'توصيل للعنوان',
-                            selected:
-                                _deliveryMethod == DeliveryMethod.delivery,
-                            onTap: () {
-                              setState(() {
-                                _deliveryMethod = DeliveryMethod.delivery;
-                              });
-                            },
-                          ),
-                          SizedBox(height: h * 0.008),
-                          _ChoiceRow(
-                            icon: Icons.store_mall_directory_outlined,
-                            title: 'الاستلام من المتجر',
-                            selected: _deliveryMethod == DeliveryMethod.pickup,
-                            onTap: () {
-                              setState(() {
-                                _deliveryMethod = DeliveryMethod.pickup;
-                              });
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    SizedBox(height: h * 0.025),
-
-                    /// ===== Address =====
-                    Text(
-                      _deliveryMethod == DeliveryMethod.delivery
-                          ? 'عنوان التوصيل'
-                          : 'موقع الاستلام',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    SizedBox(height: h * 0.008),
-
-                    if (_deliveryMethod == DeliveryMethod.delivery)
-                      Container(
-                        width: double.infinity,
-                        padding: EdgeInsets.all(w * 0.035),
-                        decoration: BoxDecoration(
-                          color: cs.surface,
-                          borderRadius: BorderRadius.circular(16),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.04),
-                              blurRadius: 8,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.location_on_outlined,
-                              color: cs.primary,
-                              size: w * 0.07,
-                            ),
-                            SizedBox(width: w * 0.03),
-                            Expanded(
-                              child: Text(
-                                'عمّان، الأردن\nيمكنك لاحقاً ربطه بعنوان المستخدم من البروفايل.',
-                                style: theme.textTheme.bodyMedium,
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () {
-                                // TODO
-                              },
-                              child: const Text('تعديل'),
-                            ),
-                          ],
-                        ),
-                      )
-                    else
-                      Container(
-                        width: double.infinity,
-                        padding: EdgeInsets.all(w * 0.035),
-                        decoration: BoxDecoration(
-                          color: cs.surface,
-                          borderRadius: BorderRadius.circular(16),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.04),
-                              blurRadius: 8,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.storefront_outlined,
-                              color: cs.primary,
-                              size: w * 0.07,
-                            ),
-                            SizedBox(width: w * 0.03),
-                            Expanded(
-                              child: Text(
-                                'سيتم تجهيز الطلب للاستلام من المتجر.\n(سيظهر عنوان المتجر الحقيقي لاحقاً)',
-                                style: theme.textTheme.bodyMedium,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                    SizedBox(height: h * 0.025),
-
-                    /// ===== Products =====
-                    Text(
-                      'المنتجات',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    SizedBox(height: h * 0.010),
-
-                    ...cartItems.map((item) {
-                      final store = kStores.firstWhere(
-                        (s) => s.id == item.product.storeId,
-                        orElse: () => StoreModel(
-                          id: 'unknown',
-                          name: 'متجر',
-                          category: '',
-                          rating: 0,
-                          distanceKm: 0,
-                          color: cs.primary,
-                        ),
-                      );
-
-                      return Padding(
-                        padding: EdgeInsets.only(bottom: h * 0.010),
-                        child: _CheckoutItemTile(
-                          product: item.product,
-                          quantity: item.quantity,
-                          storeName: store.name,
-                          onRemove: () => _removeItemWithUndo(context, item),
-                        ),
-                      );
-                    }),
-
-                    SizedBox(height: h * 0.02),
-
-                    /// ===== Payment =====
-                    Text(
-                      'طريقة الدفع',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    SizedBox(height: h * 0.010),
-
-                    Container(
-                      width: double.infinity,
-                      padding: EdgeInsets.all(w * 0.035),
-                      decoration: BoxDecoration(
-                        color: cs.surface,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: cs.outline.withValues(alpha: 0.25),
-                        ),
-                      ),
-                      child: Column(
-                        children: [
-                          _ChoiceRow(
-                            icon: Icons.payments_outlined,
-                            title: 'الدفع عند الاستلام',
-                            selected:
-                                _paymentMethod == PaymentMethod.cashOnDelivery,
-                            trailing: Icon(
-                              Icons.check_circle,
-                              color: Colors.green.withValues(alpha: 0.95),
-                            ),
-                            onTap: () {
-                              setState(() {
-                                _paymentMethod = PaymentMethod.cashOnDelivery;
-                              });
-                            },
-                          ),
-                          SizedBox(height: h * 0.010),
-                          _ChoiceRow(
-                            icon: Icons.credit_card,
-                            title: 'Visa / MasterCard',
-                            subtitle: 'قريباً',
-                            enabled: false,
-                            selected: _paymentMethod == PaymentMethod.visa,
-                            onTap: () {},
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    SizedBox(height: h * 0.03),
-                  ],
-                ),
-              ),
+          ),
+        ),
 
         /// ===== Bottom CTA =====
         bottomNavigationBar: cartItems.isEmpty

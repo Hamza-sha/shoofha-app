@@ -41,8 +41,12 @@ class AppTheme {
         centerTitle: true,
       ),
 
-      // النصوص الأساسية
-      textTheme: _buildTextTheme(base.textTheme, mainColor: AppColors.navy),
+      // النصوص الأساسية (✅ ثانوي مختلف لللايت)
+      textTheme: _buildTextTheme(
+        base.textTheme,
+        mainColor: AppColors.navy,
+        secondaryColor: AppColors.greyText,
+      ),
 
       // الأزرار الأساسية (FilledButton => مثل زر Sign in / Confirm)
       filledButtonTheme: FilledButtonThemeData(
@@ -190,6 +194,10 @@ class AppTheme {
       // fontFamily: 'Cairo',
     );
 
+    // ✅ ألوان نص مناسبة للدارك (بدون تغيير الهوية)
+    const secondaryTextDark = Colors.white70; // للنص الثانوي
+    const hintDark = Colors.white60; // للـ hint
+
     return base.copyWith(
       appBarTheme: const AppBarTheme(
         backgroundColor: AppColors.navy,
@@ -197,7 +205,14 @@ class AppTheme {
         elevation: 0,
         centerTitle: true,
       ),
-      textTheme: _buildTextTheme(base.textTheme, mainColor: AppColors.white),
+
+      // ✅ ثانوي مختلف للدارك
+      textTheme: _buildTextTheme(
+        base.textTheme,
+        mainColor: AppColors.white,
+        secondaryColor: secondaryTextDark,
+      ),
+
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: AppColors.orange,
@@ -206,8 +221,10 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
           ),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
       ),
+
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: AppColors.orange,
@@ -216,15 +233,24 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
           ),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
         ),
       ),
+
       textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(foregroundColor: AppColors.orange),
+        style: TextButton.styleFrom(
+          foregroundColor: AppColors.orange,
+          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+        ),
       ),
+
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: const Color(0xFF2D3350),
-        hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
+
+        // ✅ hint واضح بالدارك
+        hintStyle: const TextStyle(color: hintDark, fontSize: 14),
+
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 20,
           vertical: 14,
@@ -241,7 +267,12 @@ class AppTheme {
           borderRadius: BorderRadius.circular(22),
           borderSide: const BorderSide(color: AppColors.orange, width: 1.4),
         ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(22),
+          borderSide: const BorderSide(color: Colors.red, width: 1.4),
+        ),
       ),
+
       chipTheme: base.chipTheme.copyWith(
         backgroundColor: const Color(0xFF2D3350),
         selectedColor: AppColors.orange,
@@ -258,10 +289,14 @@ class AppTheme {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
       ),
+
       bottomNavigationBarTheme: const BottomNavigationBarThemeData(
         backgroundColor: Color(0xFF22263D),
         selectedItemColor: AppColors.orange,
-        unselectedItemColor: AppColors.greyText,
+
+        // ✅ كان greyText تبع اللايت (باهت بالدارك) -> صار مناسب
+        unselectedItemColor: Colors.white60,
+
         showUnselectedLabels: true,
         type: BottomNavigationBarType.fixed,
       ),
@@ -270,7 +305,11 @@ class AppTheme {
 
   // --------- TEXT THEME HELPER ----------
 
-  static TextTheme _buildTextTheme(TextTheme base, {required Color mainColor}) {
+  static TextTheme _buildTextTheme(
+    TextTheme base, {
+    required Color mainColor,
+    required Color secondaryColor,
+  }) {
     return base.copyWith(
       displayLarge: base.displayLarge?.copyWith(
         fontSize: 32,
@@ -302,14 +341,15 @@ class AppTheme {
         fontWeight: FontWeight.normal,
         color: mainColor,
       ),
-      bodySmall: base.bodySmall?.copyWith(
-        fontSize: 12,
-        color: AppColors.greyText,
-      ),
+
+      // ✅ هذا أهم تغيير: ثانوي حسب الثيم
+      bodySmall: base.bodySmall?.copyWith(fontSize: 12, color: secondaryColor),
+
+      // ✅ كان ثابت أبيض (بيخرب باللايت) -> صار حسب mainColor
       labelLarge: base.labelLarge?.copyWith(
         fontSize: 14,
         fontWeight: FontWeight.w600,
-        color: AppColors.white,
+        color: mainColor,
       ),
     );
   }

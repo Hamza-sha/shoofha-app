@@ -3,14 +3,70 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:shoofha/app/theme/app_theme.dart';
+// ignore: unused_import
+import 'package:shoofha/core/theme/app_colors.dart' hide AppColors;
 import 'package:shoofha/features/cart/application/cart_controller.dart';
 
 /// شاشة السلة الرئيسية
-class CartScreen extends ConsumerWidget {
+class CartScreen extends ConsumerStatefulWidget {
   const CartScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<CartScreen> createState() => _CartScreenState();
+}
+
+class _CartScreenState extends ConsumerState<CartScreen>
+    with TickerProviderStateMixin {
+  late final AnimationController _headerController;
+  late final Animation<double> _headerOpacity;
+
+  late final AnimationController _bodyController;
+  late final Animation<double> _bodyOpacity;
+  late final Animation<Offset> _bodySlide;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _headerController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 500),
+    );
+    _headerOpacity = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _headerController, curve: Curves.easeOut),
+    );
+
+    _bodyController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 600),
+    );
+    _bodyOpacity = Tween<double>(
+      begin: 0.0,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _bodyController, curve: Curves.easeOut));
+    _bodySlide = Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero)
+        .animate(
+          CurvedAnimation(parent: _bodyController, curve: Curves.easeOutCubic),
+        );
+
+    Future<void>.delayed(const Duration(milliseconds: 100), () {
+      if (!mounted) return;
+      _headerController.forward();
+      Future<void>.delayed(const Duration(milliseconds: 200), () {
+        if (mounted) _bodyController.forward();
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _headerController.dispose();
+    _bodyController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final cartState = ref.watch(cartControllerProvider);
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
@@ -29,46 +85,96 @@ class CartScreen extends ConsumerWidget {
       (sum, item) => sum + item.quantity,
     );
 
-    return Scaffold(
-      backgroundColor: colorScheme.surface,
-      appBar: AppBar(
-        elevation: 0,
-        centerTitle: true,
-        title: Text(
-          'السلة',
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ),
-      body: SafeArea(
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
-          child: isEmpty
-              ? _EmptyCart(vSpaceSm: vSpaceSm, vSpaceMd: vSpaceMd)
-              : Column(
-                  children: [
-                    SizedBox(height: vSpaceSm),
-                    _CartHeaderSummary(itemCount: totalItems),
-                    SizedBox(height: vSpaceSm),
-                    Expanded(
-                      child: ListView.separated(
-                        itemCount: cartState.items.length,
-                        separatorBuilder: (_, __) => SizedBox(height: vSpaceSm),
-                        itemBuilder: (context, index) {
-                          final item = cartState.items[index];
-                          return _CartItemCard(item: item);
-                        },
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: colorScheme.surface,
+        body: SafeArea(
+          child: Column(
+            children: [
+              // الهيدر
+              FadeTransition(
+                opacity: _headerOpacity,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    horizontalPadding,
+                    height * 0.02,
+                    horizontalPadding,
+                    height * 0.01,
+                  ),
+                  child: Row(
+                    children: [
+                      Text(
+                        'السلة',
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
-                    ),
-                    SizedBox(height: vSpaceSm),
-                    _CartBottomSummary(
-                      cartState: cartState,
-                      totalItems: totalItems,
-                    ),
-                    SizedBox(height: vSpaceMd * 0.6),
-                  ],
+                      if (!isEmpty) ...[
+                        SizedBox(width: width * 0.02),
+                        Container(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: width * 0.025,
+                            vertical: height * 0.004,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.teal.withOpacity(0.12),
+                            borderRadius: BorderRadius.circular(height * 0.01),
+                          ),
+                          child: Text(
+                            '$totalItems',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: AppColors.teal,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
+              ),
+
+              // المحتوى
+              Expanded(
+                child: SlideTransition(
+                  position: _bodySlide,
+                  child: FadeTransition(
+                    opacity: _bodyOpacity,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: horizontalPadding,
+                      ),
+                      child: isEmpty
+                          ? _EmptyCart(vSpaceSm: vSpaceSm, vSpaceMd: vSpaceMd)
+                          : Column(
+                              children: [
+                                SizedBox(height: vSpaceSm),
+                                Expanded(
+                                  child: ListView.separated(
+                                    itemCount: cartState.items.length,
+                                    separatorBuilder: (_, __) =>
+                                        SizedBox(height: vSpaceSm),
+                                    itemBuilder: (context, index) {
+                                      final item = cartState.items[index];
+                                      return _CartItemCard(item: item);
+                                    },
+                                  ),
+                                ),
+                                SizedBox(height: vSpaceSm),
+                                _CartBottomSummary(
+                                  cartState: cartState,
+                                  totalItems: totalItems,
+                                ),
+                                SizedBox(height: vSpaceMd * 0.6),
+                              ],
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -229,6 +335,7 @@ class _EmptyCart extends StatelessWidget {
 }
 
 /// ملخص أعلى
+// ignore: unused_element
 class _CartHeaderSummary extends StatelessWidget {
   final int itemCount;
 

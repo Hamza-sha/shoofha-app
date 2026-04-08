@@ -1,46 +1,33 @@
+// ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
-
+import 'package:flutter/services.dart';
+import 'package:shoofha/core/theme/app_colors.dart';
 import 'package:shoofha/features/home/presentation/screens/home_screen.dart';
 import 'package:shoofha/features/explore/presentation/screens/explore_screen.dart';
 import 'package:shoofha/features/offers/presentation/screens/top_offers_screen.dart';
 import 'package:shoofha/features/cart/presentation/screens/cart_screen.dart';
 import 'package:shoofha/features/profile/presentation/screens/profile_screen.dart';
 
-/// ✅ Controller بسيط لTabs داخل MainShell بدون Router
-/// تقدر تستدعيه من أي مكان:
-/// MainShellTabs.setIndex(3); ثم context.go('/app');
 class MainShellTabs {
   static final ValueNotifier<int> index = ValueNotifier<int>(0);
-
   static void setIndex(int value) {
-    if (value < 0) return;
-    if (value > 4) return;
-    if (index.value == value) return;
+    if (value < 0 || value > 4 || index.value == value) return;
     index.value = value;
   }
 
   static int get current => index.value;
-
-  // اختصارات لطيفة
   static void goHome() => setIndex(0);
   static void goExplore() => setIndex(1);
   static void goOffers() => setIndex(2);
   static void goCart() => setIndex(3);
   static void goProfile() => setIndex(4);
-
-  /// ✅ Global-friendly: "Orders Hub" عندك حاليا تحت Profile
-  /// (بعدين لو عملنا Orders Tab مستقل بس بنغير هذا السطر)
   static void goOrdersHub() => goProfile();
-
   static void goOrders() {}
 }
 
 class MainShell extends StatefulWidget {
-  /// ✅ اختياري: لو بدك تفتح MainShell على Tab معيّن أول ما يدخل
   final int? initialIndex;
-
   const MainShell({super.key, this.initialIndex});
-
   @override
   State<MainShell> createState() => _MainShellState();
 }
@@ -48,11 +35,11 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   late final List<Widget> _screens;
   final PageStorageBucket _bucket = PageStorageBucket();
+  final ValueNotifier<int> _unread = ValueNotifier<int>(3);
 
   @override
   void initState() {
     super.initState();
-
     _screens = const [
       HomeScreen(),
       ExploreScreen(),
@@ -60,180 +47,284 @@ class _MainShellState extends State<MainShell> {
       CartScreen(),
       ProfileScreen(),
     ];
-
-    // ✅ لو حاب تفتح على تب معيّن
-    final init = widget.initialIndex;
-    if (init != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        MainShellTabs.setIndex(init);
-      });
-    }
-  }
-
-  void _onDestinationSelected(int value) {
-    MainShellTabs.setIndex(value);
+    if (widget.initialIndex != null)
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => MainShellTabs.setIndex(widget.initialIndex!),
+      );
   }
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    final isWide = size.width >= 900;
-
-    // ✅ Labels واضحة بدل ???؟
-    const labels = <String>['Home', 'Explore', 'Offers', 'Cart', 'Profile'];
-
-    final destinations = [
-      NavigationDestination(
-        icon: const Icon(Icons.home_outlined),
-        selectedIcon: const Icon(Icons.home),
-        label: labels[0],
-      ),
-      NavigationDestination(
-        icon: const Icon(Icons.search),
-        selectedIcon: const Icon(Icons.search),
-        label: labels[1],
-      ),
-      NavigationDestination(
-        icon: const Icon(Icons.local_offer_outlined),
-        selectedIcon: const Icon(Icons.local_offer),
-        label: labels[2],
-      ),
-      NavigationDestination(
-        icon: const Icon(Icons.shopping_cart_outlined),
-        selectedIcon: const Icon(Icons.shopping_cart),
-        label: labels[3],
-      ),
-      NavigationDestination(
-        icon: const Icon(Icons.person_outline),
-        selectedIcon: const Icon(Icons.person),
-        label: labels[4],
-      ),
-    ];
-
-    // ✅ Body صار يعتمد على ValueNotifier بدل _index المحلي
+    final w = MediaQuery.sizeOf(context).width;
     final body = ValueListenableBuilder<int>(
       valueListenable: MainShellTabs.index,
-      builder: (context, currentIndex, _) {
-        return PageStorage(
-          bucket: _bucket,
-          child: IndexedStack(index: currentIndex, children: _screens),
-        );
-      },
+      builder: (_, i, __) => PageStorage(
+        bucket: _bucket,
+        child: IndexedStack(index: i, children: _screens),
+      ),
     );
 
-    // ✅ Wide: NavigationRail
-    if (isWide) {
+    if (w >= 900) {
       return ValueListenableBuilder<int>(
         valueListenable: MainShellTabs.index,
-        builder: (context, currentIndex, _) {
-          return Scaffold(
-            body: Row(
-              children: [
-                NavigationRailTheme(
-                  data: NavigationRailThemeData(
-                    backgroundColor: theme.scaffoldBackgroundColor,
-                    selectedIconTheme: IconThemeData(
-                      color: colorScheme.secondary, // active = Teal
-                      size: size.height * 0.032,
-                    ),
-                    unselectedIconTheme: IconThemeData(
-                      color: theme.iconTheme.color?.withOpacity(0.7),
-                      size: size.height * 0.028,
-                    ),
-                    selectedLabelTextStyle: theme.textTheme.bodyMedium
-                        ?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: colorScheme.secondary,
-                        ),
-                    unselectedLabelTextStyle: theme.textTheme.bodyMedium
-                        ?.copyWith(
-                          color: theme.textTheme.bodyMedium?.color?.withOpacity(
-                            0.7,
-                          ),
-                        ),
+        builder: (_, i, __) => Scaffold(
+          body: Row(
+            children: [
+              NavigationRail(
+                selectedIndex: i,
+                onDestinationSelected: (j) {
+                  HapticFeedback.selectionClick();
+                  MainShellTabs.setIndex(j);
+                },
+                labelType: NavigationRailLabelType.all,
+                extended: w >= 1200,
+                destinations: const [
+                  NavigationRailDestination(
+                    icon: Icon(Icons.home_outlined),
+                    selectedIcon: Icon(Icons.home),
+                    label: Text('الرئيسية'),
                   ),
-                  child: NavigationRail(
-                    selectedIndex: currentIndex,
-                    onDestinationSelected: _onDestinationSelected,
-                    labelType: NavigationRailLabelType.all,
-                    extended: size.width >= 1200,
-                    destinations: [
-                      NavigationRailDestination(
-                        icon: const Icon(Icons.home_outlined),
-                        selectedIcon: const Icon(Icons.home),
-                        label: Text(labels[0]),
-                      ),
-                      NavigationRailDestination(
-                        icon: const Icon(Icons.search),
-                        selectedIcon: const Icon(Icons.search),
-                        label: Text(labels[1]),
-                      ),
-                      NavigationRailDestination(
-                        icon: const Icon(Icons.local_offer_outlined),
-                        selectedIcon: const Icon(Icons.local_offer),
-                        label: Text(labels[2]),
-                      ),
-                      NavigationRailDestination(
-                        icon: const Icon(Icons.shopping_cart_outlined),
-                        selectedIcon: const Icon(Icons.shopping_cart),
-                        label: Text(labels[3]),
-                      ),
-                      NavigationRailDestination(
-                        icon: const Icon(Icons.person_outline),
-                        selectedIcon: const Icon(Icons.person),
-                        label: Text(labels[4]),
-                      ),
-                    ],
+                  NavigationRailDestination(
+                    icon: Icon(Icons.explore_outlined),
+                    selectedIcon: Icon(Icons.explore),
+                    label: Text('استكشاف'),
                   ),
-                ),
-                const VerticalDivider(width: 1),
-                Expanded(child: body),
-              ],
-            ),
-          );
-        },
+                  NavigationRailDestination(
+                    icon: Icon(Icons.local_offer_outlined),
+                    selectedIcon: Icon(Icons.local_offer),
+                    label: Text('العروض'),
+                  ),
+                  NavigationRailDestination(
+                    icon: Icon(Icons.shopping_bag_outlined),
+                    selectedIcon: Icon(Icons.shopping_bag),
+                    label: Text('السلة'),
+                  ),
+                  NavigationRailDestination(
+                    icon: Icon(Icons.person_outline),
+                    selectedIcon: Icon(Icons.person),
+                    label: Text('حسابي'),
+                  ),
+                ],
+              ),
+              const VerticalDivider(width: 1),
+              Expanded(child: body),
+            ],
+          ),
+        ),
       );
     }
 
-    // ✅ Mobile: NavigationBar
-    final navHeight = size.height * 0.085;
-
     return ValueListenableBuilder<int>(
       valueListenable: MainShellTabs.index,
-      builder: (context, currentIndex, _) {
-        return Scaffold(
+      builder: (_, i, __) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
           body: body,
-          bottomNavigationBar: NavigationBarTheme(
-            data: NavigationBarThemeData(
-              height: navHeight,
-              backgroundColor: theme.scaffoldBackgroundColor,
-              indicatorColor: colorScheme.secondary.withOpacity(0.16),
-              labelTextStyle: WidgetStateProperty.resolveWith((states) {
-                final isSelected = states.contains(WidgetState.selected);
-                return theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                );
-              }),
-              iconTheme: WidgetStateProperty.resolveWith((states) {
-                final isSelected = states.contains(WidgetState.selected);
-                return IconThemeData(
-                  color: isSelected
-                      ? colorScheme.secondary
-                      : theme.iconTheme.color?.withOpacity(0.75),
-                );
-              }),
-            ),
-            child: NavigationBar(
-              selectedIndex: currentIndex,
-              onDestinationSelected: _onDestinationSelected,
-              destinations: destinations,
+          bottomNavigationBar: _BottomNav(
+            current: i,
+            unread: _unread,
+            onTap: (j) {
+              HapticFeedback.selectionClick();
+              MainShellTabs.setIndex(j);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomNav extends StatelessWidget {
+  final int current;
+  final ValueNotifier<int> unread;
+  final ValueChanged<int> onTap;
+  const _BottomNav({
+    required this.current,
+    required this.unread,
+    required this.onTap,
+  });
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final isLight = Theme.of(context).brightness == Brightness.light;
+    final h = MediaQuery.sizeOf(context).height;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    final items = [
+      (Icons.home_outlined, Icons.home_rounded, 'الرئيسية'),
+      (Icons.explore_outlined, Icons.explore_rounded, 'استكشاف'),
+      (Icons.local_offer_outlined, Icons.local_offer_rounded, 'العروض'),
+      (Icons.shopping_bag_outlined, Icons.shopping_bag_rounded, 'السلة'),
+      (Icons.person_outline_rounded, Icons.person_rounded, 'حسابي'),
+    ];
+    return Container(
+      padding: EdgeInsets.only(bottom: bottomPad),
+      decoration: BoxDecoration(
+        color: isLight ? const Color(0xFF0D0D12) : const Color(0xFF08080E),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.3),
+            blurRadius: 20,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: SizedBox(
+        height: h * 0.072,
+        child: Row(
+          children: List.generate(
+            5,
+            (i) => Expanded(
+              child: _Tab(
+                icon: items[i].$1,
+                activeIcon: items[i].$2,
+                label: items[i].$3,
+                selected: current == i,
+                showBadge: i == 4,
+                unread: i == 4 ? unread : null,
+                onTap: () => onTap(i),
+              ),
             ),
           ),
-        );
-      },
+        ),
+      ),
+    );
+  }
+}
+
+class _Tab extends StatefulWidget {
+  final IconData icon, activeIcon;
+  final String label;
+  final bool selected, showBadge;
+  final ValueNotifier<int>? unread;
+  final VoidCallback onTap;
+  const _Tab({
+    required this.icon,
+    required this.activeIcon,
+    required this.label,
+    required this.selected,
+    this.showBadge = false,
+    this.unread,
+    required this.onTap,
+  });
+  @override
+  State<_Tab> createState() => _TabState();
+}
+
+class _TabState extends State<_Tab> with SingleTickerProviderStateMixin {
+  late final AnimationController _bounce;
+  late final Animation<double> _scale;
+  @override
+  void initState() {
+    super.initState();
+    _bounce = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 250),
+    );
+    _scale = TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 1.0, end: 0.85), weight: 30),
+      TweenSequenceItem(tween: Tween(begin: 0.85, end: 1.1), weight: 35),
+      TweenSequenceItem(tween: Tween(begin: 1.1, end: 1.0), weight: 35),
+    ]).animate(_bounce);
+  }
+
+  @override
+  void didUpdateWidget(covariant _Tab old) {
+    super.didUpdateWidget(old);
+    if (widget.selected && !old.selected) _bounce.forward(from: 0.0);
+  }
+
+  @override
+  void dispose() {
+    _bounce.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final h = MediaQuery.sizeOf(context).height;
+    final w = MediaQuery.sizeOf(context).width;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: widget.onTap,
+      child: AnimatedBuilder(
+        animation: _bounce,
+        builder: (_, child) =>
+            Transform.scale(scale: _scale.value, child: child),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 200),
+                  transitionBuilder: (c, a) =>
+                      ScaleTransition(scale: a, child: c),
+                  child: Icon(
+                    widget.selected ? widget.activeIcon : widget.icon,
+                    key: ValueKey(widget.selected),
+                    size: h * 0.026,
+                    color: widget.selected
+                        ? AppColors.teal
+                        : Colors.white.withOpacity(0.4),
+                  ),
+                ),
+                if (widget.showBadge && widget.unread != null)
+                  ValueListenableBuilder<int>(
+                    valueListenable: widget.unread!,
+                    builder: (_, c, __) => c <= 0
+                        ? const SizedBox.shrink()
+                        : Positioned(
+                            top: -h * 0.004,
+                            right: -w * 0.02,
+                            child: Container(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: w * 0.012,
+                                vertical: h * 0.002,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.orange,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                c > 99 ? '99+' : '$c',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: h * 0.01,
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
+              ],
+            ),
+            SizedBox(height: h * 0.004),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 250),
+              curve: Curves.easeOutCubic,
+              width: widget.selected ? w * 0.04 : 0,
+              height: h * 0.0025,
+              decoration: BoxDecoration(
+                color: AppColors.teal,
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+            SizedBox(height: h * 0.003),
+            Text(
+              widget.label,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: widget.selected
+                    ? AppColors.teal
+                    : Colors.white.withOpacity(0.35),
+                fontWeight: widget.selected ? FontWeight.w700 : FontWeight.w500,
+                fontSize: h * 0.012,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

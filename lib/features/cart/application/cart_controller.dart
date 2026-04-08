@@ -1,7 +1,6 @@
 // lib/features/cart/application/cart_controller.dart
 
 import 'package:flutter_riverpod/legacy.dart';
-
 import 'package:shoofha/features/store/domain/store_models.dart';
 
 class CartItem {

@@ -24,7 +24,6 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
   void initState() {
     super.initState();
 
-    // نحاول نجيب المنتج من قائمة kStoreProducts
     StoreProduct? p;
     try {
       p = kStoreProducts.firstWhere((prod) => prod.id == widget.productId);
@@ -34,7 +33,7 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
 
     product =
         p ??
-        StoreProduct(
+        const StoreProduct(
           id: 'not-found',
           storeId: 'unknown',
           name: 'منتج غير متوفر',
@@ -44,16 +43,132 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
         );
   }
 
+  void _inc() => setState(() => _quantity++);
+  void _dec() {
+    if (_quantity <= 1) return;
+    setState(() => _quantity--);
+  }
+
+  Future<void> _addToCart(BuildContext context) async {
+    final ok = await requireLogin(context);
+    if (!ok) return;
+    if (!mounted) return;
+
+    ref
+        .read(cartControllerProvider.notifier)
+        .addItem(product, quantity: _quantity);
+
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('تم إضافة $_quantity × ${product.name} إلى السلة'),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(milliseconds: 900),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final w = Responsive.width(context);
     final h = Responsive.height(context);
-    final cs = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+
+    final priceTotal = product.price * _quantity;
 
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        appBar: AppBar(title: Text(product.name)),
+        appBar: AppBar(title: Text(product.name), centerTitle: true),
+        bottomNavigationBar: SafeArea(
+          top: false,
+          child: Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: w * 0.05,
+              vertical: h * 0.012,
+            ),
+            decoration: BoxDecoration(
+              color: cs.surface,
+              border: Border(
+                top: BorderSide(color: cs.outline.withOpacity(0.15)),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(
+                    theme.brightness == Brightness.light ? 0.06 : 0.22,
+                  ),
+                  blurRadius: 18,
+                  offset: const Offset(0, -6),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                // quantity
+                Container(
+                  padding: EdgeInsets.symmetric(horizontal: w * 0.02),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest.withOpacity(
+                      theme.brightness == Brightness.light ? 0.55 : 0.16,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: cs.outline.withOpacity(0.18)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        onPressed: _dec,
+                        icon: const Icon(Icons.remove_circle_outline),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      Text(
+                        '$_quantity',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: _inc,
+                        icon: const Icon(Icons.add_circle_outline),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
+                  ),
+                ),
+
+                SizedBox(width: w * 0.03),
+
+                // add to cart
+                Expanded(
+                  child: SizedBox(
+                    height: h * 0.055,
+                    child: FilledButton(
+                      onPressed: product.id == 'not-found'
+                          ? null
+                          : () => _addToCart(context),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(
+                            Icons.shopping_cart_checkout_rounded,
+                            size: 18,
+                          ),
+                          SizedBox(width: w * 0.02),
+                          Text(
+                            'أضف للسلة • ${priceTotal.toStringAsFixed(2)} د.أ',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
         body: SingleChildScrollView(
           padding: EdgeInsets.symmetric(
             horizontal: w * 0.05,
@@ -62,17 +177,17 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // دائرة تمثّل صورة المنتج (ديزاين بسيط مؤقت)
+              // product "image" (placeholder)
               Center(
                 child: Container(
-                  width: w * 0.6,
-                  height: w * 0.6,
+                  width: w * 0.62,
+                  height: w * 0.62,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     gradient: LinearGradient(
                       colors: [
-                        product.color.withValues(alpha: 0.90),
-                        product.color.withValues(alpha: 0.60),
+                        product.color.withOpacity(0.90),
+                        product.color.withOpacity(0.60),
                       ],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
@@ -86,109 +201,72 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
                       style: TextStyle(
                         fontSize: w * 0.12,
                         fontWeight: FontWeight.bold,
-                        color: Colors.white.withValues(alpha: 0.98),
+                        color: Colors.white.withOpacity(0.98),
                       ),
                     ),
                   ),
                 ),
               ),
+
               SizedBox(height: h * 0.02),
 
               Text(
                 product.name,
-                style: TextStyle(
-                  fontSize: w * 0.05,
-                  fontWeight: FontWeight.w700,
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
                 ),
               ),
               SizedBox(height: h * 0.008),
               Text(
                 '${product.price.toStringAsFixed(2)} د.أ',
-                style: TextStyle(
-                  fontSize: w * 0.045,
-                  fontWeight: FontWeight.w700,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
                   color: cs.primary,
                 ),
               ),
+
               SizedBox(height: h * 0.02),
 
               Text(
                 'تفاصيل المنتج',
-                style: TextStyle(
-                  fontSize: w * 0.04,
-                  fontWeight: FontWeight.w600,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
                 ),
               ),
               SizedBox(height: h * 0.006),
               Text(
                 product.description,
-                style: TextStyle(fontSize: w * 0.035, height: 1.4),
+                style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
               ),
+
               SizedBox(height: h * 0.02),
 
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'الكمية',
-                    style: TextStyle(
-                      fontSize: w * 0.04,
-                      fontWeight: FontWeight.w600,
+              Container(
+                padding: EdgeInsets.all(w * 0.04),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest.withOpacity(
+                    theme.brightness == Brightness.light ? 0.55 : 0.16,
+                  ),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: cs.outline.withOpacity(0.16)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.local_offer_outlined),
+                    SizedBox(width: w * 0.02),
+                    Expanded(
+                      child: Text(
+                        'جرّب تزيد الكمية من تحت، والسعر الكلي رح يتحدث مباشرة.',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: cs.onSurface.withOpacity(0.8),
+                        ),
+                      ),
                     ),
-                  ),
-                  Row(
-                    children: [
-                      IconButton(
-                        onPressed: () {
-                          if (_quantity > 1) {
-                            setState(() => _quantity--);
-                          }
-                        },
-                        icon: const Icon(Icons.remove_circle_outline),
-                      ),
-                      Text(
-                        '$_quantity',
-                        style: TextStyle(
-                          fontSize: w * 0.045,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: () {
-                          setState(() => _quantity++);
-                        },
-                        icon: const Icon(Icons.add_circle_outline),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              SizedBox(height: h * 0.02),
-
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () async {
-                    final ok = await requireLogin(context);
-                    if (!ok) return;
-                    if (!mounted) return;
-
-                    // أضف المنتج للسلة عبر CartController باستخدام Riverpod
-                    ref
-                        .read(cartControllerProvider.notifier)
-                        .addItem(product, quantity: _quantity);
-
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'تم إضافة $_quantity × ${product.name} إلى السلة',
-                        ),
-                      ),
-                    );
-                  },
-                  child: const Text('أضف إلى السلة'),
+                  ],
                 ),
               ),
+
+              SizedBox(height: h * 0.02),
             ],
           ),
         ),

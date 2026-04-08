@@ -8,9 +8,11 @@ import 'package:shoofha/core/theme/app_colors.dart';
 import 'package:shoofha/core/auth/guest_guard.dart';
 import 'package:shoofha/features/social/application/reactions_controller.dart';
 
-// ✅ NEW: Feed
 import 'package:shoofha/features/feed/application/feed_controller.dart';
 import 'package:shoofha/features/feed/application/feed_state.dart';
+
+import '../widgets/feed_reel_card.dart';
+import '../widgets/feed_top_bar.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -20,12 +22,10 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
-  // ✅ Controller لكل Mode عشان نحفظ الـ index ونمنع jump
   late final PageController _forYouController;
   late final PageController _followingController;
   late final PageController _searchController;
 
-  // ✅ مؤقت: بدنا نربطه لاحقاً بالـ messages_controller
   final int _unreadCountMock = 3;
 
   @override
@@ -60,15 +60,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return value.toString();
   }
 
-  bool _isLiked(FeedReel reel) => ref
-      .watch(reactionsControllerProvider)
-      .likedStoreIds
-      .contains(reel.storeId);
+  bool _isLiked(FeedReel reel) =>
+      ref.watch(reactionsControllerProvider).likedReelIds.contains(reel.id);
 
-  bool _isSaved(FeedReel reel) => ref
-      .watch(reactionsControllerProvider)
-      .savedStoreIds
-      .contains(reel.storeId);
+  bool _isSaved(FeedReel reel) =>
+      ref.watch(reactionsControllerProvider).savedReelIds.contains(reel.id);
 
   bool _isFollowingStore(String storeId) =>
       ref.watch(feedControllerProvider).followingStoreIds.contains(storeId);
@@ -77,37 +73,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final allowed = await requireLogin(context);
     if (!allowed) return;
     if (!mounted) return;
-
     HapticFeedback.lightImpact();
-    ref.read(reactionsControllerProvider.notifier).toggleLike(reel.storeId);
+    ref.read(reactionsControllerProvider.notifier).toggleLikeReel(reel.id);
   }
 
   Future<void> _toggleSave(FeedReel reel, BuildContext context) async {
     final allowed = await requireLogin(context);
     if (!allowed) return;
     if (!mounted) return;
-
     HapticFeedback.lightImpact();
-    ref.read(reactionsControllerProvider.notifier).toggleSave(reel.storeId);
+    ref.read(reactionsControllerProvider.notifier).toggleSaveReel(reel.id);
   }
 
   Future<void> _toggleFollow(FeedReel reel, BuildContext context) async {
     final allowed = await requireLogin(context);
     if (!allowed) return;
     if (!mounted) return;
-
     HapticFeedback.selectionClick();
 
     final current = ref.read(feedControllerProvider).followingStoreIds;
     final next = {...current};
-
     final isFollowing = next.contains(reel.storeId);
     if (isFollowing) {
       next.remove(reel.storeId);
     } else {
       next.add(reel.storeId);
     }
-
     ref.read(feedControllerProvider.notifier).setFollowingStores(next);
 
     ScaffoldMessenger.of(context).clearSnackBars();
@@ -137,7 +128,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       backgroundColor: Colors.transparent,
       builder: (_) {
         final radius = h * 0.03;
-
         return Container(
           padding: EdgeInsets.fromLTRB(
             w * 0.06,
@@ -222,14 +212,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       icon: Icons.chat_bubble_outline,
                       onTap: () {
                         Navigator.of(context).pop();
-                        ScaffoldMessenger.of(context).clearSnackBars();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('قريباً'),
-                            duration: Duration(milliseconds: 900),
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
+                        _showComingSoon(context);
                       },
                     ),
                   ),
@@ -244,14 +227,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       icon: Icons.camera_alt_outlined,
                       onTap: () {
                         Navigator.of(context).pop();
-                        ScaffoldMessenger.of(context).clearSnackBars();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('قريباً'),
-                            duration: Duration(milliseconds: 900),
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
+                        _showComingSoon(context);
                       },
                     ),
                   ),
@@ -262,14 +238,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       icon: Icons.more_horiz,
                       onTap: () {
                         Navigator.of(context).pop();
-                        ScaffoldMessenger.of(context).clearSnackBars();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('قريباً'),
-                            duration: Duration(milliseconds: 900),
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
+                        _showComingSoon(context);
                       },
                     ),
                   ),
@@ -283,235 +252,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  Widget _buildFeedPage({
-    required BuildContext context,
-    required List<FeedReel> reels,
-    required PageController controller,
-    required double paddingTop,
-  }) {
-    final h = Responsive.height(context);
-    final w = Responsive.width(context);
-    final theme = Theme.of(context);
-
-    return PageView.builder(
-      key: PageStorageKey<String>('feed_${controller.hashCode}'),
-      controller: controller,
-      scrollDirection: Axis.vertical,
-      itemCount: reels.length,
-      itemBuilder: (context, index) {
-        final reel = reels[index];
-        final isLiked = _isLiked(reel);
-        final isSaved = _isSaved(reel);
-        final isFollowing = _isFollowingStore(reel.storeId);
-
-        return Container(
-          width: w,
-          height: h,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                reel.color.withValues(alpha: 0.85),
-                Colors.black.withValues(alpha: 0.96),
-              ],
-            ),
-          ),
-          child: Padding(
-            padding: EdgeInsets.only(
-              left: w * 0.04,
-              right: w * 0.04,
-              bottom: h * 0.04,
-              top: paddingTop + h * 0.09,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                // معلومات المتجر + العرض
-                Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => _openStore(reel, context),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  reel.storeName,
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                  textAlign: TextAlign.right,
-                                ),
-                                SizedBox(height: h * 0.004),
-                                Text(
-                                  reel.category,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: Colors.white.withValues(alpha: 0.80),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            SizedBox(width: w * 0.02),
-
-                            // ✅ Follow button (داخل الريل)
-                            _FollowChip(
-                              isFollowing: isFollowing,
-                              onTap: () => _toggleFollow(reel, context),
-                            ),
-
-                            SizedBox(width: w * 0.02),
-                            CircleAvatar(
-                              radius: h * 0.022,
-                              backgroundColor: Colors.white,
-                              child: Text(
-                                reel.storeInitial,
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                  color: AppColors.navy,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: h * 0.016),
-                        Text(
-                          reel.title,
-                          style: theme.textTheme.bodyLarge?.copyWith(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w600,
-                          ),
-                          textAlign: TextAlign.right,
-                        ),
-                        SizedBox(height: h * 0.008),
-                        Text(
-                          reel.subtitle,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: Colors.white.withValues(alpha: 0.90),
-                          ),
-                          textAlign: TextAlign.right,
-                        ),
-                        SizedBox(height: h * 0.012),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Container(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: w * 0.028,
-                                vertical: h * 0.006,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.55),
-                                borderRadius: BorderRadius.circular(h * 0.016),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    '${reel.distanceKm.toStringAsFixed(1)} كم',
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                  SizedBox(width: w * 0.008),
-                                  Icon(
-                                    Icons.location_on_outlined,
-                                    size: h * 0.02,
-                                    color: Colors.white,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            SizedBox(width: w * 0.02),
-                            Flexible(
-                              child: Text(
-                                reel.priceLabel,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: Colors.white,
-                                ),
-                                textAlign: TextAlign.right,
-                              ),
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: h * 0.02),
-
-                        // CTA
-                        GestureDetector(
-                          onTap: () => _openStore(reel, context),
-                          child: Container(
-                            width: double.infinity,
-                            padding: EdgeInsets.symmetric(vertical: h * 0.015),
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                begin: Alignment.centerRight,
-                                end: Alignment.centerLeft,
-                                colors: [AppColors.teal, AppColors.purple],
-                              ),
-                              borderRadius: BorderRadius.circular(h * 0.02),
-                            ),
-                            child: Center(
-                              child: Text(
-                                reel.cta,
-                                style: theme.textTheme.labelLarge?.copyWith(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-                SizedBox(width: w * 0.04),
-
-                // أزرار التفاعل
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _CircleIconButton(
-                      icon: isLiked ? Icons.favorite : Icons.favorite_border,
-                      isActive: isLiked,
-                      onTap: () => _toggleLike(reel, context),
-                      label: _formatLikes(reel.likes),
-                      activeColor: Colors.redAccent,
-                    ),
-                    SizedBox(height: h * 0.018),
-                    _CircleIconButton(
-                      icon: isSaved ? Icons.bookmark : Icons.bookmark_border,
-                      isActive: isSaved,
-                      onTap: () => _toggleSave(reel, context),
-                      label: _formatLikes(reel.saves),
-                      activeColor: AppColors.teal,
-                    ),
-                    SizedBox(height: h * 0.018),
-                    _CircleIconButton(
-                      icon: Icons.share_outlined,
-                      isActive: false,
-                      onTap: () async {
-                        HapticFeedback.selectionClick();
-                        _openShareSheet(context, reel);
-                      },
-                      label: 'مشاركة',
-                      activeColor: Colors.white,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+  void _showComingSoon(BuildContext context) {
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('قريباً'),
+        duration: Duration(milliseconds: 900),
+        behavior: SnackBarBehavior.floating,
+      ),
     );
   }
 
@@ -519,7 +267,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget build(BuildContext context) {
     final h = Responsive.height(context);
     final w = Responsive.width(context);
-    final theme = Theme.of(context);
     final paddingTop = MediaQuery.of(context).padding.top;
 
     final feedState = ref.watch(feedControllerProvider);
@@ -531,7 +278,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       child: Scaffold(
         body: Stack(
           children: [
-            // ✅ Background ثابت (منع أبيض)
+            // الخلفية
             Positioned.fill(
               child: Container(
                 decoration: const BoxDecoration(
@@ -544,7 +291,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             ),
 
-            // ✅ Smooth switching بين التابات
+            // الفيد
             Positioned.fill(
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 220),
@@ -576,127 +323,66 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       return _EmptyExploreState(paddingTop: paddingTop);
                     }
 
-                    return _buildFeedPage(
-                      context: context,
-                      reels: reels,
+                    return PageView.builder(
+                      key: PageStorageKey<String>(
+                        'feed_${controller.hashCode}',
+                      ),
                       controller: controller,
-                      paddingTop: paddingTop,
+                      scrollDirection: Axis.vertical,
+                      itemCount: reels.length,
+                      itemBuilder: (context, index) {
+                        final reel = reels[index];
+                        return FeedReelCard(
+                          key: ValueKey(reel.id),
+                          reel: reel,
+                          isLiked: _isLiked(reel),
+                          isSaved: _isSaved(reel),
+                          isFollowing: _isFollowingStore(reel.storeId),
+                          paddingTop: paddingTop,
+                          onLike: () => _toggleLike(reel, context),
+                          onSave: () => _toggleSave(reel, context),
+                          onShare: () => _openShareSheet(context, reel),
+                          onFollow: () => _toggleFollow(reel, context),
+                          onOpenStore: () => _openStore(reel, context),
+                          formatLikes: _formatLikes,
+                        );
+                      },
                     );
                   },
                 ),
               ),
             ),
 
-            // Header أعلى الشاشة
+            // الهيدر العلوي
             Positioned(
               top: paddingTop + h * 0.015,
               left: w * 0.04,
               right: w * 0.04,
-              child: Row(
-                children: [
-                  Text(
-                    'Shoofha',
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const Spacer(),
-                  Container(
-                    padding: EdgeInsets.all(h * 0.006),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(h * 0.018),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _TopTabChip(
-                          label: 'المتابَعون',
-                          selected: feedState.mode == FeedMode.following,
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            ref
-                                .read(feedControllerProvider.notifier)
-                                .setMode(FeedMode.following);
-                          },
-                        ),
-                        SizedBox(width: w * 0.008),
-                        _TopTabChip(
-                          label: 'استكشاف',
-                          selected: feedState.mode == FeedMode.forYou,
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            ref
-                                .read(feedControllerProvider.notifier)
-                                .setMode(FeedMode.forYou);
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                  SizedBox(width: w * 0.04),
-
-                  // messages icon + unread badge
-                  InkWell(
-                    onTap: () async {
-                      final allowed = await requireLogin(context);
-                      if (!allowed) return;
-                      if (!mounted) return;
-                      context.pushNamed('messages');
-                    },
-                    borderRadius: BorderRadius.circular(h * 0.014),
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Container(
-                          padding: EdgeInsets.all(h * 0.008),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.35),
-                            borderRadius: BorderRadius.circular(h * 0.014),
-                          ),
-                          child: Icon(
-                            Icons.chat_bubble_outline,
-                            color: Colors.white,
-                            size: h * 0.026,
-                          ),
-                        ),
-                        if (_unreadCountMock > 0)
-                          Positioned(
-                            top: -h * 0.006,
-                            right: -w * 0.01,
-                            child: Container(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: w * 0.018,
-                                vertical: h * 0.0035,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppColors.orange,
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: Colors.black.withValues(alpha: 0.35),
-                                  width: h * 0.0012,
-                                ),
-                              ),
-                              child: Text(
-                                _unreadCountMock > 99
-                                    ? '99+'
-                                    : '$_unreadCountMock',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
+              child: FeedTopBar(
+                currentMode: feedState.mode == FeedMode.following
+                    ? 'following'
+                    : 'forYou',
+                unreadCount: _unreadCountMock,
+                onForYouTap: () {
+                  ref
+                      .read(feedControllerProvider.notifier)
+                      .setMode(FeedMode.forYou);
+                },
+                onFollowingTap: () {
+                  ref
+                      .read(feedControllerProvider.notifier)
+                      .setMode(FeedMode.following);
+                },
+                onMessagesTap: () async {
+                  final allowed = await requireLogin(context);
+                  if (!allowed) return;
+                  if (!mounted) return;
+                  context.pushNamed('messages');
+                },
               ),
             ),
 
-            // ✅ Loading indicator صغير (ما بقطع الريلز)
+            // مؤشر التحميل
             if (feedState.isLoading && reels.isNotEmpty)
               Positioned(
                 top: paddingTop + h * 0.07,
@@ -727,7 +413,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       SizedBox(width: w * 0.02),
                       Text(
                         'تحديث…',
-                        style: theme.textTheme.bodySmall?.copyWith(
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: Colors.white.withValues(alpha: 0.9),
                           fontWeight: FontWeight.w700,
                         ),
@@ -743,77 +429,51 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
-class _FollowChip extends StatelessWidget {
-  final bool isFollowing;
-  final VoidCallback onTap;
+// ---- Empty States مع أنيميشن ----
 
-  const _FollowChip({required this.isFollowing, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final h = Responsive.height(context);
-    final w = Responsive.width(context);
-
-    final bg = isFollowing
-        ? Colors.white.withValues(alpha: 0.16)
-        : AppColors.teal.withValues(alpha: 0.92);
-
-    final border = isFollowing
-        ? Colors.white.withValues(alpha: 0.28)
-        : Colors.transparent;
-
-    final label = isFollowing ? 'متابَع' : 'متابعة';
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(h * 0.018),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: EdgeInsets.symmetric(
-          horizontal: w * 0.035,
-          vertical: h * 0.0065,
-        ),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(h * 0.018),
-          border: Border.all(color: border),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.20),
-              blurRadius: h * 0.012,
-              offset: Offset(0, h * 0.004),
-            ),
-          ],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              isFollowing ? Icons.check_rounded : Icons.add_rounded,
-              size: h * 0.018,
-              color: Colors.white,
-            ),
-            SizedBox(width: w * 0.012),
-            Text(
-              label,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Colors.white,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptyFollowingState extends StatelessWidget {
+class _EmptyFollowingState extends StatefulWidget {
   final double paddingTop;
-
   const _EmptyFollowingState({required this.paddingTop});
 
   @override
+  State<_EmptyFollowingState> createState() => _EmptyFollowingStateState();
+}
+
+class _EmptyFollowingStateState extends State<_EmptyFollowingState>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _iconScale;
+  late final Animation<double> _textOpacity;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 700),
+    );
+    _iconScale = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.0, 0.6, curve: Curves.easeOutBack),
+      ),
+    );
+    _textOpacity = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.3, 1.0, curve: Curves.easeOut),
+      ),
+    );
+    _controller.forward();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final h = Responsive.height(context);
     final w = Responsive.width(context);
@@ -822,47 +482,99 @@ class _EmptyFollowingState extends StatelessWidget {
     return Container(
       alignment: Alignment.center,
       padding: EdgeInsets.only(
-        top: paddingTop + h * 0.12,
+        top: widget.paddingTop + h * 0.12,
         left: w * 0.10,
         right: w * 0.10,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.storefront_outlined,
-            color: Colors.white.withValues(alpha: 0.85),
-            size: h * 0.08,
-          ),
-          SizedBox(height: h * 0.018),
-          Text(
-            'لسّه ما بتتابع أي متجر',
-            style: theme.textTheme.titleMedium?.copyWith(
-              color: Colors.white,
-              fontWeight: FontWeight.w800,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          SizedBox(height: h * 0.008),
-          Text(
-            'تابع متاجر بتعجبك من استكشاف، وبترجع بتلاقي كل جديد هون.',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: Colors.white.withValues(alpha: 0.78),
-            ),
-            textAlign: TextAlign.center,
-          ),
-        ],
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ScaleTransition(
+                scale: _iconScale,
+                child: Icon(
+                  Icons.storefront_outlined,
+                  color: Colors.white.withValues(alpha: 0.85),
+                  size: h * 0.08,
+                ),
+              ),
+              SizedBox(height: h * 0.018),
+              FadeTransition(
+                opacity: _textOpacity,
+                child: Column(
+                  children: [
+                    Text(
+                      'لسّه ما بتتابع أي متجر',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    SizedBox(height: h * 0.008),
+                    Text(
+                      'تابع متاجر بتعجبك من استكشاف، وبترجع بتلاقي كل جديد هون.',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: Colors.white.withValues(alpha: 0.78),
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 }
 
-class _EmptyExploreState extends StatelessWidget {
+class _EmptyExploreState extends StatefulWidget {
   final double paddingTop;
-
   const _EmptyExploreState({required this.paddingTop});
 
   @override
+  State<_EmptyExploreState> createState() => _EmptyExploreStateState();
+}
+
+class _EmptyExploreStateState extends State<_EmptyExploreState>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _iconScale;
+  late final Animation<double> _textOpacity;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 700),
+    );
+    _iconScale = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.0, 0.6, curve: Curves.easeOutBack),
+      ),
+    );
+    _textOpacity = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.3, 1.0, curve: Curves.easeOut),
+      ),
+    );
+    _controller.forward();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final h = Responsive.height(context);
     final w = Responsive.width(context);
@@ -871,135 +583,52 @@ class _EmptyExploreState extends StatelessWidget {
     return Container(
       alignment: Alignment.center,
       padding: EdgeInsets.only(
-        top: paddingTop + h * 0.12,
+        top: widget.paddingTop + h * 0.12,
         left: w * 0.10,
         right: w * 0.10,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.auto_awesome_outlined,
-            color: Colors.white.withValues(alpha: 0.85),
-            size: h * 0.08,
-          ),
-          SizedBox(height: h * 0.018),
-          Text(
-            'ما في ريلز حالياً',
-            style: theme.textTheme.titleMedium?.copyWith(
-              color: Colors.white,
-              fontWeight: FontWeight.w800,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          SizedBox(height: h * 0.008),
-          Text(
-            'قريباً رح تبلّش تشوف عروض حسب اهتماماتك.',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: Colors.white.withValues(alpha: 0.78),
-            ),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TopTabChip extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _TopTabChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final h = Responsive.height(context);
-    final w = Responsive.width(context);
-    final theme = Theme.of(context);
-
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: EdgeInsets.symmetric(
-          horizontal: w * 0.055,
-          vertical: h * 0.006,
-        ),
-        decoration: BoxDecoration(
-          color: selected ? Colors.white : Colors.transparent,
-          borderRadius: BorderRadius.circular(h * 0.014),
-        ),
-        child: Text(
-          label,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: selected ? Colors.black : Colors.white,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CircleIconButton extends StatelessWidget {
-  final IconData icon;
-  final bool isActive;
-  final Future<void> Function() onTap;
-  final String label;
-  final Color activeColor;
-
-  const _CircleIconButton({
-    required this.icon,
-    required this.isActive,
-    required this.onTap,
-    required this.label,
-    required this.activeColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final h = Responsive.height(context);
-
-    return Column(
-      children: [
-        InkResponse(
-          onTap: () async => onTap(),
-          radius: h * 0.04,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            padding: EdgeInsets.all(h * 0.012),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: Colors.black.withValues(alpha: 0.55),
-            ),
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 160),
-              transitionBuilder: (child, anim) {
-                return ScaleTransition(scale: anim, child: child);
-              },
-              child: Icon(
-                icon,
-                key: ValueKey(icon.codePoint),
-                color: isActive ? activeColor : Colors.white,
-                size: h * 0.026,
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ScaleTransition(
+                scale: _iconScale,
+                child: Icon(
+                  Icons.auto_awesome_outlined,
+                  color: Colors.white.withValues(alpha: 0.85),
+                  size: h * 0.08,
+                ),
               ),
-            ),
-          ),
-        ),
-        SizedBox(height: h * 0.004),
-        Text(
-          label,
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall?.copyWith(color: Colors.white),
-        ),
-      ],
+              SizedBox(height: h * 0.018),
+              FadeTransition(
+                opacity: _textOpacity,
+                child: Column(
+                  children: [
+                    Text(
+                      'ما في ريلز حالياً',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    SizedBox(height: h * 0.008),
+                    Text(
+                      'قريباً رح تبلّش تشوف عروض حسب اهتماماتك.',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: Colors.white.withValues(alpha: 0.78),
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -1019,10 +648,8 @@ class _ShareAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-
     final h = Responsive.height(context);
     final w = Responsive.width(context);
-
     final radius = h * 0.02;
 
     return InkWell(

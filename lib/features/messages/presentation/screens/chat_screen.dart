@@ -1,4 +1,8 @@
+// ignore_for_file: deprecated_member_use
+
+import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:shoofha/core/responsive/responsive.dart';
@@ -7,178 +11,86 @@ import 'package:shoofha/features/main_shell/presentation/main_shell.dart';
 
 class ChatScreen extends StatefulWidget {
   final String conversationId;
-
   const ChatScreen({super.key, required this.conversationId});
-
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
   final TextEditingController _controller = TextEditingController();
   final ScrollController _scrollController = ScrollController();
-
-  // نستخدم لستة رسائل محلية (تجريبية)
   final List<_Message> _messages = List.of(_dummyMessages);
 
-  @override
-  void dispose() {
-    _controller.dispose();
-    _scrollController.dispose();
-    super.dispose();
-  }
+  late final AnimationController _bgController;
+  late final AnimationController _headerController;
+  late final Animation<double> _headerOpacity;
 
-  String get _storeId => widget.conversationId;
-
-  _Conversation? get _conversation {
+  _ConvInfo? get _conv {
     try {
-      return _dummyConversations.firstWhere(
-        (c) => c.id == widget.conversationId,
-      );
+      return _dummyConvs.firstWhere((c) => c.id == widget.conversationId);
     } catch (_) {
       return null;
     }
   }
 
-  String get _conversationTitle => _conversation?.name ?? 'المحادثة';
+  String get _title => _conv?.name ?? 'المحادثة';
+  Color get _color => _conv?.color ?? AppColors.teal;
+  String get _initial => _title.isNotEmpty ? _title[0] : 'S';
 
-  Color get _conversationColor => _conversation?.color ?? AppColors.teal;
-
-  String get _initialLetter {
-    final t = _conversationTitle.trim();
-    if (t.isEmpty) return 'S';
-    return t.characters.first;
+  @override
+  void initState() {
+    super.initState();
+    _bgController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 8),
+    )..repeat(reverse: true);
+    _headerController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 500),
+    );
+    _headerOpacity = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _headerController, curve: Curves.easeOut),
+    );
+    _headerController.forward();
   }
 
-  void _openStoreProfile() {
-    context.pushNamed('store', pathParameters: {'id': _storeId});
+  @override
+  void dispose() {
+    _controller.dispose();
+    _scrollController.dispose();
+    _bgController.dispose();
+    _headerController.dispose();
+    super.dispose();
   }
+
+  void _openStore() =>
+      context.pushNamed('store', pathParameters: {'id': widget.conversationId});
 
   void _safeBack() {
     final router = GoRouter.of(context);
     if (router.canPop()) {
       router.pop();
-      return;
+    } else {
+      MainShellTabs.goHome();
+      context.go('/app');
     }
-    // fallback آمن
-    MainShellTabs.goHome();
-    context.go('/app');
   }
 
   void _sendMessage() {
     final text = _controller.text.trim();
     if (text.isEmpty) return;
-
+    HapticFeedback.lightImpact();
     setState(() {
       _messages.insert(0, _Message(text: text, isMe: true, timeLabel: 'الآن'));
     });
     _controller.clear();
-
-    // لطيف: خليها تظل على آخر رسالة (reverse:true يعني offset 0)
-    if (_scrollController.hasClients) {
+    if (_scrollController.hasClients)
       _scrollController.animateTo(
         0,
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOut,
       );
-    }
   }
-
-  @override
-  Widget build(BuildContext context) {
-    final h = Responsive.height(context);
-    final w = Responsive.width(context);
-    final theme = Theme.of(context);
-
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        appBar: AppBar(
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_ios_new),
-            onPressed: _safeBack,
-          ),
-          titleSpacing: 0,
-          title: InkWell(
-            onTap: _openStoreProfile, // ✅ ضغط على العنوان يفتح المتجر
-            borderRadius: BorderRadius.circular(h * 0.014),
-            child: Padding(
-              padding: EdgeInsets.symmetric(vertical: h * 0.006),
-              child: Row(
-                children: [
-                  GestureDetector(
-                    onTap: _openStoreProfile, // ✅ ضغط على الصورة يفتح المتجر
-                    child: Container(
-                      width: h * 0.042,
-                      height: h * 0.042,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: _conversationColor.withOpacity(0.18),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        _initialLetter,
-                        style: theme.textTheme.bodyLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color: _conversationColor,
-                        ),
-                      ),
-                    ),
-                  ),
-                  SizedBox(width: w * 0.02),
-                  Expanded(
-                    child: Text(
-                      _conversationTitle,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            IconButton(
-              tooltip: 'صفحة المتجر',
-              icon: const Icon(Icons.storefront_outlined),
-              onPressed: _openStoreProfile,
-            ),
-            SizedBox(width: w * 0.01),
-          ],
-        ),
-        body: Column(
-          children: [
-            Expanded(
-              child: ListView.builder(
-                controller: _scrollController,
-                reverse: true,
-                padding: EdgeInsets.symmetric(
-                  horizontal: w * 0.04,
-                  vertical: h * 0.012,
-                ),
-                itemCount: _messages.length,
-                itemBuilder: (context, index) {
-                  final message = _messages[index];
-                  return _MessageBubble(message: message);
-                },
-              ),
-            ),
-            _ChatInputBar(controller: _controller, onSend: _sendMessage),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ChatInputBar extends StatelessWidget {
-  final TextEditingController controller;
-  final VoidCallback onSend;
-
-  const _ChatInputBar({required this.controller, required this.onSend});
 
   @override
   Widget build(BuildContext context) {
@@ -186,67 +98,217 @@ class _ChatInputBar extends StatelessWidget {
     final w = Responsive.width(context);
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final isLight = theme.brightness == Brightness.light;
 
-    return SafeArea(
-      top: false,
-      child: Container(
-        padding: EdgeInsets.fromLTRB(w * 0.04, h * 0.008, w * 0.04, h * 0.012),
-        decoration: BoxDecoration(
-          color: theme.scaffoldBackgroundColor,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(
-                theme.brightness == Brightness.light ? 0.06 : 0.35,
-              ),
-              blurRadius: h * 0.016,
-              offset: Offset(0, -h * 0.004),
-            ),
-          ],
-        ),
-        child: Row(
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: cs.surface,
+        body: Stack(
           children: [
-            Expanded(
-              child: Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: w * 0.035,
-                  vertical: h * 0.004,
-                ),
-                decoration: BoxDecoration(
-                  color: cs.surface,
-                  borderRadius: BorderRadius.circular(h * 0.022),
-                  border: Border.all(color: cs.outline.withOpacity(0.25)),
-                ),
-                child: TextField(
-                  controller: controller,
-                  minLines: 1,
-                  maxLines: 4,
-                  textInputAction: TextInputAction.newline,
-                  decoration: const InputDecoration(
-                    border: InputBorder.none,
-                    hintText: 'اكتب رسالتك هنا...',
+            // خلفية ديناميكية خفيفة
+            Positioned.fill(
+              child: AnimatedBuilder(
+                animation: _bgController,
+                builder: (_, __) => CustomPaint(
+                  painter: _ChatBgPainter(
+                    progress: _bgController.value,
+                    brightness: theme.brightness,
+                    chatColor: _color,
                   ),
                 ),
               ),
             ),
-            SizedBox(width: w * 0.02),
-            InkWell(
-              borderRadius: BorderRadius.circular(h * 0.022),
-              onTap: onSend,
-              child: Container(
-                padding: EdgeInsets.all(h * 0.010),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: const LinearGradient(
-                    colors: [AppColors.teal, AppColors.purple],
-                    begin: Alignment.topRight,
-                    end: Alignment.bottomLeft,
+
+            SafeArea(
+              child: Column(
+                children: [
+                  // الهيدر
+                  FadeTransition(
+                    opacity: _headerOpacity,
+                    child: Container(
+                      padding: EdgeInsets.fromLTRB(
+                        w * 0.04,
+                        h * 0.01,
+                        w * 0.04,
+                        h * 0.012,
+                      ),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(
+                            color: cs.outline.withOpacity(0.06),
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          GestureDetector(
+                            onTap: _safeBack,
+                            child: Container(
+                              padding: EdgeInsets.all(h * 0.008),
+                              decoration: BoxDecoration(
+                                color: cs.surfaceContainerHighest.withOpacity(
+                                  isLight ? 0.5 : 0.12,
+                                ),
+                                borderRadius: BorderRadius.circular(h * 0.012),
+                                border: Border.all(
+                                  color: cs.outline.withOpacity(0.06),
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.arrow_back_ios_new_rounded,
+                                size: h * 0.02,
+                                color: cs.onSurface.withOpacity(0.7),
+                              ),
+                            ),
+                          ),
+                          SizedBox(width: w * 0.03),
+                          GestureDetector(
+                            onTap: _openStore,
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: h * 0.045,
+                                  height: h * 0.045,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: _color.withOpacity(0.12),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    _initial,
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                      color: _color,
+                                    ),
+                                  ),
+                                ),
+                                SizedBox(width: w * 0.025),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _title,
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                    Text(
+                                      'اضغط لزيارة المتجر',
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: cs.onSurface.withOpacity(
+                                              0.4,
+                                            ),
+                                            fontSize: h * 0.013,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Spacer(),
+                          GestureDetector(
+                            onTap: _openStore,
+                            child: Container(
+                              padding: EdgeInsets.all(h * 0.008),
+                              decoration: BoxDecoration(
+                                color: cs.surfaceContainerHighest.withOpacity(
+                                  isLight ? 0.5 : 0.12,
+                                ),
+                                borderRadius: BorderRadius.circular(h * 0.012),
+                                border: Border.all(
+                                  color: cs.outline.withOpacity(0.06),
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.storefront_outlined,
+                                size: h * 0.02,
+                                color: cs.onSurface.withOpacity(0.7),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-                child: Icon(
-                  Icons.send_rounded,
-                  color: Colors.white,
-                  size: h * 0.022,
-                ),
+
+                  // الرسائل
+                  Expanded(
+                    child: ListView.builder(
+                      controller: _scrollController,
+                      reverse: true,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: w * 0.04,
+                        vertical: h * 0.012,
+                      ),
+                      itemCount: _messages.length,
+                      itemBuilder: (_, i) =>
+                          _Bubble(message: _messages[i], chatColor: _color),
+                    ),
+                  ),
+
+                  // شريط الكتابة
+                  Container(
+                    padding: EdgeInsets.fromLTRB(
+                      w * 0.04,
+                      h * 0.008,
+                      w * 0.04,
+                      h * 0.012,
+                    ),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        top: BorderSide(color: cs.outline.withOpacity(0.06)),
+                      ),
+                    ),
+                    child: SafeArea(
+                      top: false,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: w * 0.035,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isLight
+                                    ? cs.surfaceContainerHighest.withOpacity(
+                                        0.4,
+                                      )
+                                    : cs.surfaceContainerHighest.withOpacity(
+                                        0.12,
+                                      ),
+                                borderRadius: BorderRadius.circular(h * 0.024),
+                                border: Border.all(
+                                  color: cs.outline.withOpacity(0.06),
+                                ),
+                              ),
+                              child: TextField(
+                                controller: _controller,
+                                minLines: 1,
+                                maxLines: 4,
+                                textInputAction: TextInputAction.newline,
+                                style: theme.textTheme.bodyMedium,
+                                decoration: InputDecoration(
+                                  border: InputBorder.none,
+                                  hintText: 'اكتب رسالتك...',
+                                  hintStyle: theme.textTheme.bodyMedium
+                                      ?.copyWith(
+                                        color: cs.onSurface.withOpacity(0.3),
+                                      ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          SizedBox(width: w * 0.025),
+                          _SendBtn(onTap: _sendMessage),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -256,56 +318,47 @@ class _ChatInputBar extends StatelessWidget {
   }
 }
 
-class _MessageBubble extends StatelessWidget {
+class _Bubble extends StatelessWidget {
   final _Message message;
-
-  const _MessageBubble({required this.message});
+  final Color chatColor;
+  const _Bubble({required this.message, required this.chatColor});
 
   @override
   Widget build(BuildContext context) {
     final h = Responsive.height(context);
     final w = Responsive.width(context);
     final theme = Theme.of(context);
-
+    final cs = theme.colorScheme;
+    final isLight = theme.brightness == Brightness.light;
     final isMe = message.isMe;
-
-    final bgColor = isMe ? AppColors.teal : theme.colorScheme.surface;
-    final textColor = isMe ? Colors.white : theme.textTheme.bodyMedium?.color;
-
-    final align = isMe ? Alignment.centerRight : Alignment.centerLeft;
 
     return Padding(
       padding: EdgeInsets.symmetric(vertical: h * 0.004),
       child: Align(
-        alignment: align,
+        alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: w * 0.76),
           child: Container(
             padding: EdgeInsets.symmetric(
               horizontal: w * 0.04,
-              vertical: h * 0.010,
+              vertical: h * 0.01,
             ),
             decoration: BoxDecoration(
-              color: bgColor,
+              color: isMe
+                  ? AppColors.teal
+                  : (isLight
+                        ? cs.surfaceContainerHighest.withOpacity(0.45)
+                        : cs.surfaceContainerHighest.withOpacity(0.12)),
               borderRadius: BorderRadius.only(
                 topLeft: Radius.circular(h * 0.018),
                 topRight: Radius.circular(h * 0.018),
                 bottomLeft: isMe
                     ? Radius.circular(h * 0.018)
-                    : const Radius.circular(4),
+                    : Radius.circular(h * 0.004),
                 bottomRight: isMe
-                    ? const Radius.circular(4)
+                    ? Radius.circular(h * 0.004)
                     : Radius.circular(h * 0.018),
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(
-                    theme.brightness == Brightness.light ? 0.03 : 0.20,
-                  ),
-                  blurRadius: h * 0.012,
-                  offset: Offset(0, h * 0.004),
-                ),
-              ],
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -313,20 +366,20 @@ class _MessageBubble extends StatelessWidget {
                 Text(
                   message.text,
                   style: theme.textTheme.bodyMedium?.copyWith(
-                    color: textColor,
+                    color: isMe ? Colors.white : cs.onSurface,
                     height: 1.4,
                   ),
                 ),
-                SizedBox(height: h * 0.004),
+                SizedBox(height: h * 0.003),
                 Align(
                   alignment: Alignment.bottomLeft,
                   child: Text(
                     message.timeLabel,
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: (isMe ? Colors.white : textColor)?.withOpacity(
-                        0.75,
+                      color: (isMe ? Colors.white : cs.onSurface).withOpacity(
+                        0.5,
                       ),
-                      fontSize: (theme.textTheme.bodySmall?.fontSize ?? 12) - 1,
+                      fontSize: h * 0.012,
                     ),
                   ),
                 ),
@@ -339,15 +392,51 @@ class _MessageBubble extends StatelessWidget {
   }
 }
 
-class _Message {
-  final String text;
-  final bool isMe;
-  final String timeLabel;
+class _SendBtn extends StatefulWidget {
+  final VoidCallback onTap;
+  const _SendBtn({required this.onTap});
+  @override
+  State<_SendBtn> createState() => _SendBtnState();
+}
 
+class _SendBtnState extends State<_SendBtn> {
+  double _scale = 1.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final h = Responsive.height(context);
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _scale = 0.9),
+      onTapUp: (_) => setState(() => _scale = 1.0),
+      onTapCancel: () => setState(() => _scale = 1.0),
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        scale: _scale,
+        duration: const Duration(milliseconds: 100),
+        child: Container(
+          padding: EdgeInsets.all(h * 0.012),
+          decoration: const BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: LinearGradient(
+              colors: [AppColors.teal, AppColors.purple],
+              begin: Alignment.topRight,
+              end: Alignment.bottomLeft,
+            ),
+          ),
+          child: Icon(Icons.send_rounded, color: Colors.white, size: h * 0.022),
+        ),
+      ),
+    );
+  }
+}
+
+// ---- Models ----
+class _Message {
+  final String text, timeLabel;
+  final bool isMe;
   _Message({required this.text, required this.isMe, required this.timeLabel});
 }
 
-/// رسائل تجريبية
 final List<_Message> _dummyMessages = [
   _Message(
     text: 'أكيد، العرض شغال لليوم 👌',
@@ -362,34 +451,88 @@ final List<_Message> _dummyMessages = [
   ),
 ];
 
-/// نفس نموذج المحادثات اللي بالإنبوكس (بس لو احتجنا الاسم في الهيدر)
-class _Conversation {
-  final String id;
-  final String name;
+class _ConvInfo {
+  final String id, name;
   final Color color;
-
-  _Conversation({required this.id, required this.name, required this.color});
+  _ConvInfo({required this.id, required this.name, required this.color});
 }
 
-final List<_Conversation> _dummyConversations = [
-  _Conversation(
+final List<_ConvInfo> _dummyConvs = [
+  _ConvInfo(
     id: 'coffee-mood',
     name: 'Coffee Mood',
     color: const Color(0xFF6A1B9A),
   ),
-  _Conversation(
+  _ConvInfo(
     id: 'fit-zone',
     name: 'Fit Zone Gym',
     color: const Color(0xFF1B5E20),
   ),
-  _Conversation(
+  _ConvInfo(
     id: 'pizza-house',
     name: 'Pizza House',
     color: const Color(0xFFD32F2F),
   ),
-  _Conversation(
+  _ConvInfo(
     id: 'tech-corner',
     name: 'Tech Corner',
     color: const Color(0xFF0D47A1),
   ),
 ];
+
+class _ChatBgPainter extends CustomPainter {
+  final double progress;
+  final Brightness brightness;
+  final Color chatColor;
+  _ChatBgPainter({
+    required this.progress,
+    required this.brightness,
+    required this.chatColor,
+  });
+  @override
+  void paint(Canvas canvas, Size size) {
+    final isLight = brightness == Brightness.light;
+    final w = size.width;
+    final h = size.height;
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, w, h),
+      Paint()..color = isLight ? Colors.white : const Color(0xFF050816),
+    );
+    final bx = w * (0.8 + sin(progress * pi) * 0.05);
+    final by = h * (0.04 + sin(progress * pi * 0.6) * 0.02);
+    canvas.drawCircle(
+      Offset(bx, by),
+      w * 0.3,
+      Paint()
+        ..shader =
+            RadialGradient(
+              colors: [
+                chatColor.withOpacity(isLight ? 0.03 : 0.05),
+                Colors.transparent,
+              ],
+            ).createShader(
+              Rect.fromCircle(center: Offset(bx, by), radius: w * 0.3),
+            ),
+    );
+    final b2x = w * (0.15 + cos(progress * pi * 0.4) * 0.03);
+    final b2y = h * (0.7 + sin(progress * pi * 0.3) * 0.02);
+    canvas.drawCircle(
+      Offset(b2x, b2y),
+      w * 0.25,
+      Paint()
+        ..shader =
+            RadialGradient(
+              colors: [
+                AppColors.teal.withOpacity(isLight ? 0.02 : 0.03),
+                Colors.transparent,
+              ],
+            ).createShader(
+              Rect.fromCircle(center: Offset(b2x, b2y), radius: w * 0.25),
+            ),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _ChatBgPainter o) =>
+      o.progress != progress || o.brightness != brightness;
+}

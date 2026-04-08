@@ -1,128 +1,291 @@
+// ignore_for_file: deprecated_member_use
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:shoofha/core/theme/app_colors.dart';
 import 'package:shoofha/features/settings/application/settings_controller.dart';
 
-class SettingsScreen extends ConsumerWidget {
+class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends ConsumerState<SettingsScreen>
+    with TickerProviderStateMixin {
+  late final AnimationController _headerController;
+  late final Animation<double> _headerOpacity;
+
+  late final AnimationController _bodyController;
+  late final Animation<double> _bodyOpacity;
+  late final Animation<Offset> _bodySlide;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _headerController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 600),
+    );
+    _headerOpacity = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _headerController, curve: Curves.easeOut),
+    );
+
+    _bodyController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 600),
+    );
+    _bodyOpacity = Tween<double>(
+      begin: 0.0,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _bodyController, curve: Curves.easeOut));
+    _bodySlide = Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero)
+        .animate(
+          CurvedAnimation(parent: _bodyController, curve: Curves.easeOutCubic),
+        );
+
+    _startEntrance();
+  }
+
+  Future<void> _startEntrance() async {
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    if (!mounted) return;
+    _headerController.forward();
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (!mounted) return;
+    _bodyController.forward();
+  }
+
+  @override
+  void dispose() {
+    _headerController.dispose();
+    _bodyController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final settingsAsync = ref.watch(settingsControllerProvider);
     final controller = ref.read(settingsControllerProvider.notifier);
 
     return settingsAsync.when(
       loading: () =>
           const Scaffold(body: Center(child: CircularProgressIndicator())),
-      error: (e, st) => const Scaffold(
-        body: Center(child: Text('حدث خطأ أثناء تحميل الإعدادات')),
-      ),
+      error: (e, st) => const Scaffold(body: Center(child: Text('حدث خطأ'))),
       data: (settings) {
         final theme = Theme.of(context);
+        final cs = theme.colorScheme;
+        final isLight = theme.brightness == Brightness.light;
         final size = MediaQuery.sizeOf(context);
-        final width = size.width;
-        final height = size.height;
+        final w = size.width;
+        final h = size.height;
+        final px = w * 0.05;
 
-        final hPadding = width * 0.06;
-        final vSpaceMd = height * 0.026;
-
-        return Scaffold(
-          backgroundColor: theme.scaffoldBackgroundColor,
-          body: SafeArea(
-            child: Column(
-              children: [
-                const _SettingsHeader(),
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: hPadding,
-                      vertical: vSpaceMd,
-                    ),
-                    child: Column(
-                      children: [
-                        // المظهر
-                        _SettingsSectionCard(
-                          title: 'المظهر',
-                          icon: Icons.dark_mode_outlined,
-                          children: [
-                            _SettingsRadioTile<ThemeMode>(
-                              label: 'حسب النظام',
-                              group: settings.themeMode,
-                              value: ThemeMode.system,
-                              onChange: controller.updateThemeMode,
-                            ),
-                            _SettingsRadioTile<ThemeMode>(
-                              label: 'فاتح',
-                              group: settings.themeMode,
-                              value: ThemeMode.light,
-                              onChange: controller.updateThemeMode,
-                            ),
-                            _SettingsRadioTile<ThemeMode>(
-                              label: 'داكن',
-                              group: settings.themeMode,
-                              value: ThemeMode.dark,
-                              onChange: controller.updateThemeMode,
-                            ),
-                          ],
+        return Directionality(
+          textDirection: TextDirection.rtl,
+          child: Scaffold(
+            backgroundColor: cs.surface,
+            body: SafeArea(
+              child: Column(
+                children: [
+                  // ====== الهيدر ======
+                  FadeTransition(
+                    opacity: _headerOpacity,
+                    child: Container(
+                      width: double.infinity,
+                      padding: EdgeInsets.fromLTRB(
+                        px,
+                        h * 0.015,
+                        px,
+                        h * 0.025,
+                      ),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [AppColors.navy, AppColors.purple],
+                          begin: Alignment.topRight,
+                          end: Alignment.bottomLeft,
                         ),
-
-                        SizedBox(height: vSpaceMd),
-
-                        // اللغة
-                        _SettingsSectionCard(
-                          title: 'اللغة',
-                          icon: Icons.language_outlined,
-                          children: [
-                            _SettingsRadioTile<Locale>(
-                              label: 'العربية',
-                              group: settings.locale,
-                              value: const Locale('ar'),
-                              onChange: controller.updateLocale,
-                            ),
-                            _SettingsRadioTile<Locale>(
-                              label: 'English',
-                              group: settings.locale,
-                              value: const Locale('en'),
-                              onChange: controller.updateLocale,
-                            ),
-                          ],
-                        ),
-
-                        SizedBox(height: vSpaceMd),
-
-                        // عام
-                        _SettingsSectionCard(
-                          title: 'عام',
-                          icon: Icons.settings_suggest_outlined,
-                          children: [
-                            _SettingsSimpleTile(
-                              label: 'الإشعارات',
-                              icon: Icons.notifications_none_rounded,
-                              onTap: () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text(
-                                      'سيتم إضافة إعدادات الإشعارات قريباً ✨',
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              GestureDetector(
+                                onTap: () => Navigator.of(context).maybePop(),
+                                child: Container(
+                                  padding: EdgeInsets.all(h * 0.01),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withOpacity(0.12),
+                                    borderRadius: BorderRadius.circular(
+                                      h * 0.012,
                                     ),
                                   ),
-                                );
-                              },
+                                  child: Icon(
+                                    Icons.arrow_back_ios_new_rounded,
+                                    color: Colors.white,
+                                    size: h * 0.022,
+                                  ),
+                                ),
+                              ),
+                              const Spacer(),
+                              Icon(
+                                Icons.settings_outlined,
+                                color: Colors.white.withOpacity(0.8),
+                                size: h * 0.026,
+                              ),
+                            ],
+                          ),
+                          SizedBox(height: h * 0.02),
+                          Text(
+                            'الإعدادات',
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
                             ),
-                            _SettingsSimpleTile(
-                              label: 'الخصوصية والشروط',
-                              icon: Icons.privacy_tip_outlined,
-                              onTap: () {
-                                // TODO: ربط صفحة سياسة الخصوصية لاحقاً
-                              },
+                          ),
+                          SizedBox(height: h * 0.005),
+                          Text(
+                            'خصص تجربتك في Shoofha',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: Colors.white.withOpacity(0.7),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  // ====== المحتوى ======
+                  Expanded(
+                    child: SlideTransition(
+                      position: _bodySlide,
+                      child: FadeTransition(
+                        opacity: _bodyOpacity,
+                        child: ListView(
+                          padding: EdgeInsets.fromLTRB(
+                            px,
+                            h * 0.02,
+                            px,
+                            h * 0.03,
+                          ),
+                          children: [
+                            // المظهر
+                            _Section(
+                              title: 'المظهر',
+                              children: [
+                                _ThemeOption(
+                                  label: 'حسب النظام',
+                                  icon: Icons.brightness_auto_outlined,
+                                  selected:
+                                      settings.themeMode == ThemeMode.system,
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    controller.updateThemeMode(
+                                      ThemeMode.system,
+                                    );
+                                  },
+                                ),
+                                _ThemeOption(
+                                  label: 'فاتح',
+                                  icon: Icons.light_mode_outlined,
+                                  selected:
+                                      settings.themeMode == ThemeMode.light,
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    controller.updateThemeMode(ThemeMode.light);
+                                  },
+                                ),
+                                _ThemeOption(
+                                  label: 'داكن',
+                                  icon: Icons.dark_mode_outlined,
+                                  selected:
+                                      settings.themeMode == ThemeMode.dark,
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    controller.updateThemeMode(ThemeMode.dark);
+                                  },
+                                ),
+                              ],
+                            ),
+
+                            SizedBox(height: h * 0.015),
+
+                            // اللغة
+                            _Section(
+                              title: 'اللغة',
+                              children: [
+                                _ThemeOption(
+                                  label: 'العربية',
+                                  icon: Icons.translate_rounded,
+                                  selected:
+                                      settings.locale.languageCode == 'ar',
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    controller.updateLocale(const Locale('ar'));
+                                  },
+                                ),
+                                _ThemeOption(
+                                  label: 'English',
+                                  icon: Icons.translate_rounded,
+                                  selected:
+                                      settings.locale.languageCode == 'en',
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    controller.updateLocale(const Locale('en'));
+                                  },
+                                ),
+                              ],
+                            ),
+
+                            SizedBox(height: h * 0.015),
+
+                            // عام
+                            _Section(
+                              title: 'عام',
+                              children: [
+                                _SettingsTile(
+                                  label: 'الإشعارات',
+                                  icon: Icons.notifications_none_rounded,
+                                  onTap: () {
+                                    ScaffoldMessenger.of(
+                                      context,
+                                    ).clearSnackBars();
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('قريباً')),
+                                    );
+                                  },
+                                ),
+                                _SettingsTile(
+                                  label: 'الخصوصية والشروط',
+                                  icon: Icons.privacy_tip_outlined,
+                                  onTap: () {},
+                                ),
+                              ],
+                            ),
+
+                            SizedBox(height: h * 0.02),
+
+                            // الإصدار
+                            Center(
+                              child: Text(
+                                'Shoofha v1.0.0',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: cs.onSurface.withOpacity(0.3),
+                                ),
+                              ),
                             ),
                           ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         );
@@ -131,138 +294,153 @@ class SettingsScreen extends ConsumerWidget {
   }
 }
 
-/// الهيدر العلوي – Gradient + زر رجوع + عنوان
-class _SettingsHeader extends StatelessWidget {
-  const _SettingsHeader();
+// ================================================================
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final size = MediaQuery.sizeOf(context);
-    final width = size.width;
-    final height = size.height;
-
-    final headerHeight = height * 0.19;
-
-    return Container(
-      height: headerHeight,
-      width: double.infinity,
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [AppColors.navy, AppColors.purple],
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
-        ),
-      ),
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: width * 0.06,
-          vertical: height * 0.02,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Back + main icon
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                _backButton(context),
-                Icon(
-                  Icons.settings_outlined,
-                  color: Colors.white.withOpacity(.9),
-                  size: height * 0.032,
-                ),
-              ],
-            ),
-            const Spacer(),
-            Text(
-              'الإعدادات',
-              style: theme.textTheme.titleLarge?.copyWith(
-                color: Colors.white,
-                fontWeight: FontWeight.w800,
-                fontSize: height * 0.030,
-              ),
-            ),
-            SizedBox(height: height * 0.006),
-            Text(
-              'خصص تجربتك في Shoofha كما تحب ✨',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: Colors.white.withOpacity(.88),
-                fontSize: height * 0.017,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-Widget _backButton(BuildContext context) {
-  final height = MediaQuery.sizeOf(context).height;
-
-  return Container(
-    decoration: BoxDecoration(
-      color: Colors.white.withOpacity(.15),
-      borderRadius: BorderRadius.circular(height * 0.014),
-    ),
-    child: IconButton(
-      icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white),
-      onPressed: () => Navigator.of(context).maybePop(),
-    ),
-  );
-}
-
-/// كارد موحد لكل قسم إعدادات
-class _SettingsSectionCard extends StatelessWidget {
+class _Section extends StatelessWidget {
   final String title;
-  final IconData icon;
   final List<Widget> children;
-
-  const _SettingsSectionCard({
-    required this.title,
-    required this.icon,
-    required this.children,
-  });
+  const _Section({required this.title, required this.children});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final size = MediaQuery.sizeOf(context);
-    final height = size.height;
-    final width = size.width;
-
-    final radius = height * 0.018;
+    final cs = theme.colorScheme;
+    final isLight = theme.brightness == Brightness.light;
+    final h = MediaQuery.sizeOf(context).height;
+    final w = MediaQuery.sizeOf(context).width;
 
     return Container(
       width: double.infinity,
-      margin: EdgeInsets.only(bottom: height * 0.02),
       decoration: BoxDecoration(
-        color: theme.cardColor,
-        borderRadius: BorderRadius.circular(radius),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(
-              theme.brightness == Brightness.light ? 0.05 : 0.25,
+        color: isLight
+            ? theme.cardColor
+            : cs.surfaceContainerHighest.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(h * 0.018),
+        border: Border.all(color: cs.outline.withOpacity(0.08)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              w * 0.04,
+              h * 0.014,
+              w * 0.04,
+              h * 0.006,
             ),
-            blurRadius: height * 0.02,
-            offset: Offset(0, height * 0.01),
+            child: Text(
+              title,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: cs.onSurface.withOpacity(0.45),
+                letterSpacing: w * 0.002,
+              ),
+            ),
           ),
+          ...children.expand((child) sync* {
+            yield child;
+            if (child != children.last) {
+              yield Padding(
+                padding: EdgeInsets.symmetric(horizontal: w * 0.04),
+                child: Divider(height: 1, color: cs.outline.withOpacity(0.06)),
+              );
+            }
+          }),
+          SizedBox(height: h * 0.006),
         ],
       ),
-      child: Padding(
+    );
+  }
+}
+
+class _ThemeOption extends StatefulWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+  const _ThemeOption({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  State<_ThemeOption> createState() => _ThemeOptionState();
+}
+
+class _ThemeOptionState extends State<_ThemeOption> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final h = MediaQuery.sizeOf(context).height;
+    final w = MediaQuery.sizeOf(context).width;
+
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTap: widget.onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 100),
+        color: _pressed ? cs.secondary.withOpacity(0.04) : Colors.transparent,
         padding: EdgeInsets.symmetric(
-          horizontal: width * 0.045,
-          vertical: height * 0.018,
+          horizontal: w * 0.04,
+          vertical: h * 0.014,
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
           children: [
-            _sectionTitle(theme, title, icon, height, width),
-            SizedBox(height: height * 0.012),
-            Divider(color: theme.dividerColor.withOpacity(.4)),
-            SizedBox(height: height * 0.012),
-            ...children,
+            Container(
+              padding: EdgeInsets.all(h * 0.008),
+              decoration: BoxDecoration(
+                color: widget.selected
+                    ? cs.secondary.withOpacity(0.12)
+                    : cs.surfaceContainerHighest.withOpacity(0.3),
+                borderRadius: BorderRadius.circular(h * 0.01),
+              ),
+              child: Icon(
+                widget.icon,
+                size: h * 0.02,
+                color: widget.selected
+                    ? cs.secondary
+                    : cs.onSurface.withOpacity(0.5),
+              ),
+            ),
+            SizedBox(width: w * 0.035),
+            Expanded(
+              child: Text(
+                widget.label,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: widget.selected
+                      ? FontWeight.w700
+                      : FontWeight.w500,
+                  color: widget.selected
+                      ? cs.onSurface
+                      : cs.onSurface.withOpacity(0.7),
+                ),
+              ),
+            ),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              transitionBuilder: (child, anim) =>
+                  ScaleTransition(scale: anim, child: child),
+              child: widget.selected
+                  ? Icon(
+                      Icons.check_circle_rounded,
+                      key: const ValueKey(true),
+                      color: cs.secondary,
+                      size: h * 0.024,
+                    )
+                  : Icon(
+                      Icons.circle_outlined,
+                      key: const ValueKey(false),
+                      color: cs.outline.withOpacity(0.3),
+                      size: h * 0.024,
+                    ),
+            ),
           ],
         ),
       ),
@@ -270,103 +448,68 @@ class _SettingsSectionCard extends StatelessWidget {
   }
 }
 
-Widget _sectionTitle(
-  ThemeData theme,
-  String text,
-  IconData icon,
-  double h,
-  double w,
-) {
-  return Row(
-    children: [
-      Icon(icon, size: h * 0.025, color: AppColors.teal),
-      SizedBox(width: w * 0.02),
-      Text(
-        text,
-        style: theme.textTheme.titleSmall?.copyWith(
-          fontWeight: FontWeight.bold,
-          color: AppColors.navy,
-          fontSize: h * 0.018,
-        ),
-      ),
-    ],
-  );
-}
-
-/// RadioTile مخصص – للمظهر واللغة
-class _SettingsRadioTile<T> extends StatelessWidget {
-  final String label;
-  final T group;
-  final T value;
-  final ValueChanged<T> onChange;
-
-  const _SettingsRadioTile({
-    required this.label,
-    required this.group,
-    required this.value,
-    required this.onChange,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return RadioListTile<T>(
-      value: value,
-      groupValue: group,
-      onChanged: (v) {
-        if (v != null) onChange(v);
-      },
-      dense: true,
-      activeColor: AppColors.orange,
-      title: Text(label, style: theme.textTheme.bodyMedium),
-      contentPadding: EdgeInsets.zero,
-      visualDensity: VisualDensity.compact,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    );
-  }
-}
-
-/// Tile بسيط للإجراءات العامة (الإشعارات، الشروط...)
-class _SettingsSimpleTile extends StatelessWidget {
+class _SettingsTile extends StatefulWidget {
   final String label;
   final IconData icon;
   final VoidCallback onTap;
-
-  const _SettingsSimpleTile({
+  const _SettingsTile({
     required this.label,
     required this.icon,
     required this.onTap,
   });
 
   @override
+  State<_SettingsTile> createState() => _SettingsTileState();
+}
+
+class _SettingsTileState extends State<_SettingsTile> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final size = MediaQuery.sizeOf(context);
-    final width = size.width;
-    final height = size.height;
+    final cs = theme.colorScheme;
+    final h = MediaQuery.sizeOf(context).height;
+    final w = MediaQuery.sizeOf(context).width;
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(height * 0.015),
-      child: Padding(
-        padding: EdgeInsets.symmetric(vertical: height * 0.01),
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        widget.onTap();
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 100),
+        color: _pressed ? cs.secondary.withOpacity(0.04) : Colors.transparent,
+        padding: EdgeInsets.symmetric(
+          horizontal: w * 0.04,
+          vertical: h * 0.014,
+        ),
         child: Row(
           children: [
-            Icon(icon, size: height * 0.026, color: AppColors.teal),
-            SizedBox(width: width * 0.03),
+            Container(
+              padding: EdgeInsets.all(h * 0.008),
+              decoration: BoxDecoration(
+                color: cs.secondary.withOpacity(0.08),
+                borderRadius: BorderRadius.circular(h * 0.01),
+              ),
+              child: Icon(widget.icon, size: h * 0.02, color: cs.secondary),
+            ),
+            SizedBox(width: w * 0.035),
             Expanded(
               child: Text(
-                label,
+                widget.label,
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  fontSize: height * 0.018,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
             Icon(
               Icons.chevron_left,
-              size: height * 0.024,
-              color: theme.iconTheme.color?.withOpacity(.7),
+              size: h * 0.022,
+              color: cs.onSurface.withOpacity(0.25),
             ),
           ],
         ),
