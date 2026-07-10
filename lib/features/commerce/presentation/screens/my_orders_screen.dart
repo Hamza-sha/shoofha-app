@@ -21,7 +21,7 @@ class OrdersScreen extends StatelessWidget {
                 'لسا ما عملت ولا طلب 👀',
                 style: TextStyle(
                   fontSize: w * 0.04,
-                  color: cs.onSurface.withOpacity(0.7),
+                  color: cs.onSurface.withValues(alpha: 0.7),
                 ),
               ),
             )
@@ -31,7 +31,7 @@ class OrdersScreen extends StatelessWidget {
                 vertical: h * 0.015,
               ),
               itemCount: orders.length,
-              separatorBuilder: (_, __) => SizedBox(height: h * 0.012),
+              separatorBuilder: (_, _) => SizedBox(height: h * 0.012),
               itemBuilder: (context, index) {
                 final order = orders[index];
                 return _OrderCard(order: order);
@@ -79,7 +79,7 @@ class _OrderCard extends StatelessWidget {
                     vertical: w * 0.005,
                   ),
                   decoration: BoxDecoration(
-                    color: statusData.color.withOpacity(0.12),
+                    color: statusData.color.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Row(
@@ -109,7 +109,7 @@ class _OrderCard extends StatelessWidget {
               order.dateLabel,
               style: TextStyle(
                 fontSize: w * 0.032,
-                color: cs.onSurface.withOpacity(0.7),
+                color: cs.onSurface.withValues(alpha: 0.7),
               ),
             ),
 
@@ -245,34 +245,4 @@ class _Order {
 
 // Dummy data
 
-final List<_Order> _dummyOrders = [
-  _Order(
-    id: 'o1',
-    number: '1023',
-    dateLabel: 'اليوم - 3:45 م',
-    status: _OrderStatus.ready,
-    items: [
-      _OrderItem(name: 'سماعات لاسلكية Pro', quantity: 1, price: 49.0),
-      _OrderItem(name: 'باور بانك 20,000mAh', quantity: 1, price: 29.0),
-    ],
-  ),
-  _Order(
-    id: 'o2',
-    number: '1017',
-    dateLabel: 'أمس - 9:10 م',
-    status: _OrderStatus.completed,
-    items: [
-      _OrderItem(name: 'آيس لاتيه', quantity: 2, price: 2.50),
-      _OrderItem(name: 'كاراميل ماكياتو', quantity: 1, price: 3.00),
-    ],
-  ),
-  _Order(
-    id: 'o3',
-    number: '1009',
-    dateLabel: 'منذ 3 أيام',
-    status: _OrderStatus.cancelled,
-    items: [
-      _OrderItem(name: 'اشتراك شهر في FitZone', quantity: 1, price: 35.0),
-    ],
-  ),
-];
+final List<_Order> _dummyOrders = [];

@@ -1,16 +1,9 @@
-// ignore_for_file: deprecated_member_use
-
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:shoofha/core/theme/app_colors.dart';
+import 'package:shoofha/core/theme/app_typography.dart';
 
-class AppColors {
-  // ?????? ????????
-  static const navy = Color(0xFF1B2559); // Primary
-  static const teal = Color(0xFF2CCECE); // Secondary
-  static const purple = Color(0xFF8E44AD); // Tertiary
-  static const orange = Color(
-    0xFFF58222,
-  ); // Accent (????? ??????? ?? ?? ????? ????)
-}
+export 'package:shoofha/core/theme/app_colors.dart';
 
 /// Extension ????? ???? ?????? (????? ?????????)
 class ShoofhaTheme extends ThemeExtension<ShoofhaTheme> {
@@ -85,10 +78,16 @@ class AppTheme {
           color: colorScheme.primary,
         ),
       ),
-      textTheme: base.textTheme.apply(
-        bodyColor: const Color(0xFF212121),
-        displayColor: const Color(0xFF212121),
-      ),
+      // Route all Material textTheme calls through the Shoofha typography
+      // tokens so every `Theme.of(context).textTheme.*` across the app stays
+      // consistent with our design system instead of Material defaults.
+      textTheme: GoogleFonts.cairoTextTheme(AppTypography.buildTextTheme(
+        base.textTheme.apply(
+          bodyColor: const Color(0xFF212121),
+          displayColor: const Color(0xFF212121),
+        ),
+        baseColor: const Color(0xFF212121),
+      )),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: Colors.white,
@@ -195,10 +194,14 @@ class AppTheme {
           color: Colors.white,
         ),
       ),
-      textTheme: base.textTheme.apply(
-        bodyColor: Colors.white,
-        displayColor: Colors.white,
-      ),
+      // Same typography tokens in dark mode, just re-coloured onto white.
+      textTheme: GoogleFonts.cairoTextTheme(AppTypography.buildTextTheme(
+        base.textTheme.apply(
+          bodyColor: Colors.white,
+          displayColor: Colors.white,
+        ),
+        baseColor: Colors.white,
+      )),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: const Color(0xFF0E1224),
@@ -209,14 +212,14 @@ class AppTheme {
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
           borderSide: BorderSide(
-            color: Colors.white.withOpacity(0.12),
+            color: Colors.white.withValues(alpha: 0.12),
             width: 1,
           ),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
           borderSide: BorderSide(
-            color: Colors.white.withOpacity(0.12),
+            color: Colors.white.withValues(alpha: 0.12),
             width: 1,
           ),
         ),
@@ -235,7 +238,7 @@ class AppTheme {
         backgroundColor: const Color(0xFF0E1224),
         selectedColor: colorScheme.secondary,
         labelStyle: base.textTheme.bodyMedium?.copyWith(
-          color: Colors.white.withOpacity(0.85),
+          color: Colors.white.withValues(alpha: 0.85),
         ),
         secondaryLabelStyle: base.textTheme.bodyMedium?.copyWith(
           color: Colors.white,
@@ -260,7 +263,7 @@ class AppTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: Colors.white,
-          side: BorderSide(color: Colors.white.withOpacity(0.8), width: 1.2),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.8), width: 1.2),
           textStyle: base.textTheme.labelLarge?.copyWith(
             fontWeight: FontWeight.w600,
           ),

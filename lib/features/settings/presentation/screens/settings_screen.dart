@@ -1,11 +1,12 @@
-// ignore_for_file: deprecated_member_use
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import 'package:shoofha/core/theme/app_colors.dart';
+import 'package:shoofha/core/localization/app_localizations.dart';
 import 'package:shoofha/features/settings/application/settings_controller.dart';
+import 'package:shoofha/core/auth/guest_guard.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -75,18 +76,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     return settingsAsync.when(
       loading: () =>
           const Scaffold(body: Center(child: CircularProgressIndicator())),
-      error: (e, st) => const Scaffold(body: Center(child: Text('حدث خطأ'))),
+      error: (e, st) => Scaffold(body: Center(child: Text(AppLocalizations.of(context).tr('error')))),
       data: (settings) {
         final theme = Theme.of(context);
         final cs = theme.colorScheme;
-        final isLight = theme.brightness == Brightness.light;
         final size = MediaQuery.sizeOf(context);
         final w = size.width;
         final h = size.height;
         final px = w * 0.05;
 
+        final t = AppLocalizations.of(context);
+
         return Directionality(
-          textDirection: TextDirection.rtl,
+          textDirection: t.isArabic ? TextDirection.rtl : TextDirection.ltr,
           child: Scaffold(
             backgroundColor: cs.surface,
             body: SafeArea(
@@ -120,7 +122,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                                 child: Container(
                                   padding: EdgeInsets.all(h * 0.01),
                                   decoration: BoxDecoration(
-                                    color: Colors.white.withOpacity(0.12),
+                                    color: Colors.white.withValues(alpha: 0.12),
                                     borderRadius: BorderRadius.circular(
                                       h * 0.012,
                                     ),
@@ -135,14 +137,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                               const Spacer(),
                               Icon(
                                 Icons.settings_outlined,
-                                color: Colors.white.withOpacity(0.8),
+                                color: Colors.white.withValues(alpha: 0.8),
                                 size: h * 0.026,
                               ),
                             ],
                           ),
                           SizedBox(height: h * 0.02),
                           Text(
-                            'الإعدادات',
+                            t.tr('settings'),
                             style: theme.textTheme.titleLarge?.copyWith(
                               color: Colors.white,
                               fontWeight: FontWeight.w800,
@@ -150,9 +152,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                           ),
                           SizedBox(height: h * 0.005),
                           Text(
-                            'خصص تجربتك في Shoofha',
+                            t.isArabic ? 'خصص تجربتك في Shoofha' : 'Customize your Shoofha experience',
                             style: theme.textTheme.bodySmall?.copyWith(
-                              color: Colors.white.withOpacity(0.7),
+                              color: Colors.white.withValues(alpha: 0.7),
                             ),
                           ),
                         ],
@@ -176,10 +178,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                           children: [
                             // المظهر
                             _Section(
-                              title: 'المظهر',
+                              title: t.isArabic ? 'المظهر' : 'Appearance',
                               children: [
                                 _ThemeOption(
-                                  label: 'حسب النظام',
+                                  label: t.isArabic ? 'حسب النظام' : 'System Default',
                                   icon: Icons.brightness_auto_outlined,
                                   selected:
                                       settings.themeMode == ThemeMode.system,
@@ -191,7 +193,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                                   },
                                 ),
                                 _ThemeOption(
-                                  label: 'فاتح',
+                                  label: t.isArabic ? 'فاتح' : 'Light Mode',
                                   icon: Icons.light_mode_outlined,
                                   selected:
                                       settings.themeMode == ThemeMode.light,
@@ -201,7 +203,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                                   },
                                 ),
                                 _ThemeOption(
-                                  label: 'داكن',
+                                  label: t.tr('dark_mode'),
                                   icon: Icons.dark_mode_outlined,
                                   selected:
                                       settings.themeMode == ThemeMode.dark,
@@ -217,7 +219,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 
                             // اللغة
                             _Section(
-                              title: 'اللغة',
+                              title: t.tr('language'),
                               children: [
                                 _ThemeOption(
                                   label: 'العربية',
@@ -246,24 +248,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 
                             // عام
                             _Section(
-                              title: 'عام',
+                              title: t.isArabic ? 'عام' : 'General',
                               children: [
                                 _SettingsTile(
-                                  label: 'الإشعارات',
+                                  label: t.tr('notifications'),
                                   icon: Icons.notifications_none_rounded,
-                                  onTap: () {
-                                    ScaffoldMessenger.of(
-                                      context,
-                                    ).clearSnackBars();
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(content: Text('قريباً')),
-                                    );
+                                  onTap: () async {
+                                    final ok = await requireLogin(context);
+                                    if (ok && context.mounted) {
+                                      context.push('/notification-settings');
+                                    }
                                   },
                                 ),
                                 _SettingsTile(
-                                  label: 'الخصوصية والشروط',
+                                  label: t.tr('privacy_terms'),
                                   icon: Icons.privacy_tip_outlined,
-                                  onTap: () {},
+                                  onTap: () {
+                                    context.push('/terms-privacy');
+                                  },
+                                ),
+                                _SettingsTile(
+                                  label: t.tr('complaints'),
+                                  icon: Icons.support_agent_outlined,
+                                  onTap: () async {
+                                    final ok = await requireLogin(context);
+                                    if (ok && context.mounted) {
+                                      context.push('/complaints');
+                                    }
+                                  },
                                 ),
                               ],
                             ),
@@ -275,7 +287,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                               child: Text(
                                 'Shoofha v1.0.0',
                                 style: theme.textTheme.bodySmall?.copyWith(
-                                  color: cs.onSurface.withOpacity(0.3),
+                                  color: cs.onSurface.withValues(alpha: 0.3),
                                 ),
                               ),
                             ),
@@ -314,9 +326,9 @@ class _Section extends StatelessWidget {
       decoration: BoxDecoration(
         color: isLight
             ? theme.cardColor
-            : cs.surfaceContainerHighest.withOpacity(0.1),
+            : cs.surfaceContainerHighest.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(h * 0.018),
-        border: Border.all(color: cs.outline.withOpacity(0.08)),
+        border: Border.all(color: cs.outline.withValues(alpha: 0.08)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -332,7 +344,7 @@ class _Section extends StatelessWidget {
               title,
               style: theme.textTheme.bodySmall?.copyWith(
                 fontWeight: FontWeight.w700,
-                color: cs.onSurface.withOpacity(0.45),
+                color: cs.onSurface.withValues(alpha: 0.45),
                 letterSpacing: w * 0.002,
               ),
             ),
@@ -342,7 +354,7 @@ class _Section extends StatelessWidget {
             if (child != children.last) {
               yield Padding(
                 padding: EdgeInsets.symmetric(horizontal: w * 0.04),
-                child: Divider(height: 1, color: cs.outline.withOpacity(0.06)),
+                child: Divider(height: 1, color: cs.outline.withValues(alpha: 0.06)),
               );
             }
           }),
@@ -386,7 +398,7 @@ class _ThemeOptionState extends State<_ThemeOption> {
       onTap: widget.onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 100),
-        color: _pressed ? cs.secondary.withOpacity(0.04) : Colors.transparent,
+        color: _pressed ? cs.secondary.withValues(alpha: 0.04) : Colors.transparent,
         padding: EdgeInsets.symmetric(
           horizontal: w * 0.04,
           vertical: h * 0.014,
@@ -397,8 +409,8 @@ class _ThemeOptionState extends State<_ThemeOption> {
               padding: EdgeInsets.all(h * 0.008),
               decoration: BoxDecoration(
                 color: widget.selected
-                    ? cs.secondary.withOpacity(0.12)
-                    : cs.surfaceContainerHighest.withOpacity(0.3),
+                    ? cs.secondary.withValues(alpha: 0.12)
+                    : cs.surfaceContainerHighest.withValues(alpha: 0.3),
                 borderRadius: BorderRadius.circular(h * 0.01),
               ),
               child: Icon(
@@ -406,7 +418,7 @@ class _ThemeOptionState extends State<_ThemeOption> {
                 size: h * 0.02,
                 color: widget.selected
                     ? cs.secondary
-                    : cs.onSurface.withOpacity(0.5),
+                    : cs.onSurface.withValues(alpha: 0.5),
               ),
             ),
             SizedBox(width: w * 0.035),
@@ -419,7 +431,7 @@ class _ThemeOptionState extends State<_ThemeOption> {
                       : FontWeight.w500,
                   color: widget.selected
                       ? cs.onSurface
-                      : cs.onSurface.withOpacity(0.7),
+                      : cs.onSurface.withValues(alpha: 0.7),
                 ),
               ),
             ),
@@ -437,7 +449,7 @@ class _ThemeOptionState extends State<_ThemeOption> {
                   : Icon(
                       Icons.circle_outlined,
                       key: const ValueKey(false),
-                      color: cs.outline.withOpacity(0.3),
+                      color: cs.outline.withValues(alpha: 0.3),
                       size: h * 0.024,
                     ),
             ),
@@ -482,7 +494,7 @@ class _SettingsTileState extends State<_SettingsTile> {
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 100),
-        color: _pressed ? cs.secondary.withOpacity(0.04) : Colors.transparent,
+        color: _pressed ? cs.secondary.withValues(alpha: 0.04) : Colors.transparent,
         padding: EdgeInsets.symmetric(
           horizontal: w * 0.04,
           vertical: h * 0.014,
@@ -492,7 +504,7 @@ class _SettingsTileState extends State<_SettingsTile> {
             Container(
               padding: EdgeInsets.all(h * 0.008),
               decoration: BoxDecoration(
-                color: cs.secondary.withOpacity(0.08),
+                color: cs.secondary.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(h * 0.01),
               ),
               child: Icon(widget.icon, size: h * 0.02, color: cs.secondary),
@@ -507,9 +519,9 @@ class _SettingsTileState extends State<_SettingsTile> {
               ),
             ),
             Icon(
-              Icons.chevron_left,
+              AppLocalizations.of(context).isArabic ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
               size: h * 0.022,
-              color: cs.onSurface.withOpacity(0.25),
+              color: cs.onSurface.withValues(alpha: 0.25),
             ),
           ],
         ),

@@ -1,22 +1,29 @@
-// ignore_for_file: deprecated_member_use
-
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:go_router/go_router.dart';
 
-import 'package:shoofha/app/theme/app_theme.dart';
+import 'package:shoofha/core/api/api_client.dart';
+import 'package:shoofha/core/api/auth_api.dart';
+import 'package:shoofha/core/theme/app_colors.dart';
+import 'package:shoofha/core/utils/phone_format.dart';
 import 'package:shoofha/features/auth/application/auth_notifier.dart';
+import 'package:shoofha/core/localization/app_localizations.dart';
+import 'package:shoofha/core/widgets/premium_snackbar.dart';
 
 class OtpScreen extends StatefulWidget {
-  const OtpScreen({super.key});
+  final String? from;
+  const OtpScreen({super.key, this.from});
   @override
   State<OtpScreen> createState() => _OtpScreenState();
 }
 
 class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
-  static const _len = 4;
+  // Firebase Phone Auth always sends a 6-digit code, so we align the
+  // backend OTP length with that for a single consistent UI.
+  static const _len = 6;
   static const _cooldown = 30;
 
   final List<TextEditingController> _ctrls = List.generate(
@@ -29,6 +36,11 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
   int _seconds = _cooldown;
   bool _loading = false;
   String? _error;
+
+  // Firebase Phone Auth state
+  bool _useFirebasePhoneAuth = false;
+  String? _firebaseVerificationId;
+  int? _firebaseResendToken;
 
   bool get _complete => _ctrls.every((c) => c.text.trim().length == 1);
   bool get _canResend => _seconds == 0 && !_loading;
@@ -50,8 +62,11 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
-    for (final c in _ctrls) c.addListener(_onChanged);
+    for (final c in _ctrls) {
+      c.addListener(_onChanged);
+    }
     _startTimer();
+    _autoSendOtp();
 
     _bgController = AnimationController(
       vsync: this,
@@ -125,11 +140,119 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
     _boxesController.forward();
   }
 
+  String _sentVia = '';
+
+  Future<void> _autoSendOtp() async {
+    final phone = authNotifier.user?.phone ?? '';
+    final email = authNotifier.user?.email ?? '';
+
+    if (phone.isEmpty && email.isEmpty) {
+      if (mounted) setState(() => _error = 'no_email_phone_for_otp');
+      return;
+    }
+
+    final isEmailAuth = email.isNotEmpty && !email.endsWith('@shoofha.local');
+
+    // If a phone number is provided and it is not email auth, use Firebase Phone Auth
+    if (!isEmailAuth && phone.isNotEmpty) {
+      _useFirebasePhoneAuth = true;
+      await _startFirebasePhoneVerification(phone);
+      return;
+    }
+
+    // Otherwise use backend email OTP
+    try {
+      final res = await AuthApi.sendOtp(
+        phone: null,
+        email: email.isNotEmpty ? email : null,
+      );
+
+      if (mounted) {
+        setState(() {
+          _sentVia = (res['sent_via'] ?? '').toString();
+        });
+        if (res['warning'] != null) {
+          PremiumSnackBar.show(
+            context,
+            message: res['warning'].toString(),
+            type: SnackBarType.info,
+            duration: const Duration(seconds: 6),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = e is ApiException ? e.message : 'otp_send_failed');
+      }
+    }
+  }
+
+  /// Start Firebase phone number verification.
+  /// Firebase will send an SMS to the given phone number.
+  Future<void> _startFirebasePhoneVerification(String phone, {int? resendToken}) async {
+    // Firebase requires E.164 (`+962XXXXXXXXX`). Users naturally type local
+    // formats like `0778...`, so normalize before handing off — otherwise
+    // Firebase returns "Invalid format" (error 17042) without a code being sent.
+    final normalized = normalizeJordanPhone(phone);
+    if (normalized == null) {
+      if (mounted) {
+        setState(() => _error = 'invalid_phone_format');
+      }
+      return;
+    }
+    try {
+      await fb.FirebaseAuth.instance.verifyPhoneNumber(
+        phoneNumber: normalized,
+        forceResendingToken: resendToken,
+        timeout: const Duration(seconds: 60),
+        verificationCompleted: (fb.PhoneAuthCredential credential) async {
+          // Auto-verification (Android auto-retrieval or instant verification)
+          if (!mounted) return;
+          final smsCode = credential.smsCode;
+          if (smsCode != null && smsCode.length == _len) {
+            for (int i = 0; i < _len; i++) {
+              _ctrls[i].text = smsCode[i];
+            }
+            setState(() {});
+            // Auto-verify after a short delay
+            Future.delayed(const Duration(milliseconds: 300), () {
+              if (mounted) _onVerify();
+            });
+          }
+        },
+        verificationFailed: (fb.FirebaseAuthException e) {
+          if (!mounted) return;
+          setState(() {
+            _error = e.message ?? 'phone_verification_failed';
+          });
+        },
+        codeSent: (String verificationId, int? resendToken) {
+          if (!mounted) return;
+          setState(() {
+            _firebaseVerificationId = verificationId;
+            _firebaseResendToken = resendToken;
+            _sentVia = 'sms';
+          });
+        },
+        codeAutoRetrievalTimeout: (String verificationId) {
+          // Auto-retrieval timed out, user must manually enter the code
+          if (!mounted) return;
+          _firebaseVerificationId = verificationId;
+        },
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = 'otp_send_failed_phone');
+      }
+    }
+  }
+
   void _onChanged() {
-    if (_error != null && mounted)
+    if (_error != null && mounted) {
       setState(() => _error = null);
-    else if (mounted)
+    } else if (mounted) {
       setState(() {});
+    }
   }
 
   void _startTimer() {
@@ -140,8 +263,9 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
       if (_seconds <= 1) {
         t.cancel();
         setState(() => _seconds = 0);
-      } else
+      } else {
         setState(() => _seconds -= 1);
+      }
     });
   }
 
@@ -152,29 +276,76 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
       c.removeListener(_onChanged);
       c.dispose();
     }
-    for (final f in _focuses) f.dispose();
+    for (final f in _focuses) {
+      f.dispose();
+    }
     _bgController.dispose();
     _logoController.dispose();
     _formController.dispose();
     _shakeController.dispose();
     _successController.dispose();
     _boxesController.dispose();
-    for (final c in _bounceControllers) c.dispose();
+    for (final c in _bounceControllers) {
+      c.dispose();
+    }
     super.dispose();
   }
 
+  /// Handles single-digit entry AND multi-digit paste.
+  ///
+  /// - Single digit: fills the current box and advances focus.
+  /// - Paste (>1 digits): distributes digits across boxes starting from
+  ///   the current index, then focuses the next empty box.
+  /// - Non-digit characters are stripped.
   void _onDigit(int i, String v) {
-    if (v.trim().isEmpty) return;
-    _ctrls[i].text = v.characters.last;
-    _ctrls[i].selection = TextSelection.fromPosition(TextPosition(offset: 1));
-    _bounceControllers[i].forward(from: 0.0);
+    final digits = v.replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) {
+      _ctrls[i].clear();
+      return;
+    }
+
+    if (digits.length == 1) {
+      _ctrls[i].text = digits;
+      _ctrls[i].selection =
+          TextSelection.fromPosition(const TextPosition(offset: 1));
+      _bounceControllers[i].forward(from: 0.0);
+      HapticFeedback.selectionClick();
+      if (i < _len - 1) {
+        _focuses[i + 1].requestFocus();
+      } else {
+        FocusScope.of(context).unfocus();
+        // Auto-verify the moment the last digit lands.
+        if (_complete && !_loading) {
+          Future.delayed(const Duration(milliseconds: 150), () {
+            if (mounted) _onVerify();
+          });
+        }
+      }
+      return;
+    }
+
+    // Paste path: distribute digits starting from the current index.
+    for (int k = 0; k < digits.length && (i + k) < _len; k++) {
+      _ctrls[i + k].text = digits[k];
+      _bounceControllers[i + k].forward(from: 0.0);
+    }
     HapticFeedback.selectionClick();
-    if (i < _len - 1)
-      _focuses[i + 1].requestFocus();
-    else
+    final lastIdx = (i + digits.length - 1).clamp(0, _len - 1);
+    if (lastIdx < _len - 1) {
+      _focuses[lastIdx + 1].requestFocus();
+    } else {
       FocusScope.of(context).unfocus();
+      if (_complete && !_loading) {
+        Future.delayed(const Duration(milliseconds: 150), () {
+          if (mounted) _onVerify();
+        });
+      }
+    }
   }
 
+  /// Backspace behaviour:
+  /// - If the current box has a digit, clear it and stay.
+  /// - If it's already empty, jump back to the previous box and clear it.
   void _onBack(int i) {
     if (_ctrls[i].text.isNotEmpty) {
       _ctrls[i].clear();
@@ -189,22 +360,57 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
   Future<void> _onResend() async {
     if (!_canResend) return;
     HapticFeedback.lightImpact();
-    for (final c in _ctrls) c.clear();
+    for (final c in _ctrls) {
+      c.clear();
+    }
     _focuses.first.requestFocus();
     _startTimer();
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('تم إرسال رمز جديد'),
-        behavior: SnackBarBehavior.floating,
-      ),
+
+    if (_useFirebasePhoneAuth) {
+      // Resend via Firebase Phone Auth
+      final phone = authNotifier.user?.phone ?? '';
+      if (phone.isNotEmpty) {
+        await _startFirebasePhoneVerification(
+          phone,
+          resendToken: _firebaseResendToken,
+        );
+      }
+    } else {
+      // Resend via backend
+      try {
+        final phone = authNotifier.user?.phone ?? '';
+        final email = authNotifier.user?.email ?? '';
+        final res = await AuthApi.sendOtp(
+          phone: phone.isNotEmpty ? phone : null,
+          email: email.isNotEmpty ? email : null,
+        );
+        if (mounted && res['warning'] != null) {
+          PremiumSnackBar.show(
+            context,
+            message: res['warning'].toString(),
+            type: SnackBarType.info,
+            duration: const Duration(seconds: 6),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() => _error = e is ApiException ? e.message : 'otp_send_failed');
+        }
+      }
+    }
+
+    if (!mounted) return;
+    PremiumSnackBar.show(
+      context,
+      message: AppLocalizations.of(context).tr('new_otp_sent'),
+      type: SnackBarType.success,
     );
   }
 
   Future<void> _onVerify() async {
     if (_loading) return;
     if (!_complete) {
-      setState(() => _error = 'أدخل الرمز كامل');
+      setState(() => _error = 'enter_full_otp');
       _shakeController.forward(from: 0.0);
       HapticFeedback.mediumImpact();
       return;
@@ -212,14 +418,85 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
 
     setState(() => _loading = true);
     try {
+      final code = _ctrls.map((c) => c.text).join('');
+
+      if (_useFirebasePhoneAuth) {
+        // ---- Firebase Phone Auth verification ----
+        if (_firebaseVerificationId == null) {
+          setState(() => _error = 'otp_not_sent_yet');
+          return;
+        }
+
+        final credential = fb.PhoneAuthProvider.credential(
+          verificationId: _firebaseVerificationId!,
+          smsCode: code,
+        );
+
+        final userCred = await fb.FirebaseAuth.instance.signInWithCredential(credential);
+
+        // Bridge to backend: fetch the Firebase-signed ID token and let the
+        // server verify it. The old /verify-otp call won't work here because
+        // the backend's OTP dict is empty when Firebase handles the SMS —
+        // /firebase-verify uses Firebase Admin to validate the token's
+        // phone_number claim server-side, then flips is_verified.
+        final phone = authNotifier.user?.phone ?? '';
+        try {
+          final idToken = await userCred.user?.getIdToken();
+          if (idToken != null && idToken.isNotEmpty) {
+            await AuthApi.firebaseVerify(
+              idToken: idToken,
+              phone: phone.isNotEmpty ? phone : null,
+            );
+          }
+        } catch (_) {
+          // Backend verify is best-effort; Firebase already confirmed the phone.
+          // If the bridge fails (e.g. server down), the client still proceeds
+          // because Firebase's signInWithCredential succeeded.
+        }
+      } else {
+        // ---- Backend email OTP verification ----
+        final phone = authNotifier.user?.phone ?? '';
+        final email = authNotifier.user?.email ?? '';
+
+        await AuthApi.verifyOtp(
+          phone: phone.isNotEmpty ? phone : null,
+          email: email.isNotEmpty ? email : null,
+          code: code,
+        );
+      }
+
       _successController.forward();
       HapticFeedback.heavyImpact();
       await Future<void>.delayed(const Duration(milliseconds: 500));
-      authNotifier.verifyOtpSuccess();
-      if (mounted) context.go('/choose-interests');
-    } catch (_) {
+      // Persists signup-time tokens now that the user has verified
+      // ownership of the phone/email.
+      await authNotifier.verifyOtpSuccess();
+      if (mounted) {
+        if (widget.from != null && widget.from!.isNotEmpty) {
+          context.go(widget.from!);
+        } else {
+          // Merchants go to store setup, users go to choose interests
+          if (authNotifier.user?.isMerchant == true) {
+            context.go('/store-setup');
+          } else {
+            context.go('/choose-interests');
+          }
+        }
+      }
+    } catch (e) {
       if (!mounted) return;
-      setState(() => _error = 'رمز غير صحيح');
+      final msg = e.toString();
+      String errorText;
+      if (e is ApiException) {
+        errorText = e.message;
+      } else if (msg.contains('invalid-verification-code') || msg.contains('wrong')) {
+        errorText = 'wrong_otp';
+      } else if (msg.contains('session-expired')) {
+        errorText = 'otp_expired';
+      } else {
+        errorText = 'general_error_retry';
+      }
+      setState(() => _error = errorText);
       _shakeController.forward(from: 0.0);
       HapticFeedback.mediumImpact();
     } finally {
@@ -257,7 +534,7 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
 
   Widget _stag(int i, int t, {required Widget child}) => AnimatedBuilder(
     animation: _formController,
-    builder: (_, __) => SlideTransition(
+    builder: (_, _) => SlideTransition(
       position: _ss(i, t),
       child: FadeTransition(opacity: _so(i, t), child: child),
     ),
@@ -293,11 +570,13 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
     final size = MediaQuery.sizeOf(context);
     final w = size.width;
     final h = size.height;
-    final boxSize = w * 0.16;
+    // Box size scales so all _len boxes + gutters fit within the available
+    // horizontal padding of w * 0.86 (parent uses horizontal: w * 0.07).
+    final boxSize = w * 0.11;
     const total = 5;
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: AppLocalizations.of(context).isArabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         body: Stack(
           children: [
@@ -305,7 +584,7 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
             Positioned.fill(
               child: AnimatedBuilder(
                 animation: _bgController,
-                builder: (_, __) => CustomPaint(
+                builder: (_, _) => CustomPaint(
                   painter: _BgPainter(
                     progress: _bgController.value,
                     brightness: theme.brightness,
@@ -336,14 +615,14 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
                               color: isLight ? Colors.white : cs.surface,
                               boxShadow: [
                                 BoxShadow(
-                                  color: AppColors.navy.withOpacity(
+                                  color: AppColors.navy.withValues(alpha: 
                                     isLight ? 0.12 : 0.4,
                                   ),
                                   blurRadius: h * 0.04,
                                   offset: Offset(0, h * 0.015),
                                 ),
                                 BoxShadow(
-                                  color: AppColors.teal.withOpacity(0.1),
+                                  color: AppColors.teal.withValues(alpha: 0.1),
                                   blurRadius: h * 0.06,
                                   spreadRadius: h * 0.005,
                                 ),
@@ -378,9 +657,13 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
                       0,
                       total,
                       child: Text(
-                        'أدخل الرمز المكون من 4 أرقام اللي وصلك',
+                        _sentVia == 'email'
+                            ? 'تم إرسال الرمز على بريدك الإلكتروني'
+                            : _sentVia == 'sms'
+                                ? 'تم إرسال الرمز على رقم هاتفك'
+                                : 'أدخل الرمز المكون من 6 أرقام اللي وصلك',
                         style: theme.textTheme.bodyMedium?.copyWith(
-                          color: cs.onSurface.withOpacity(0.5),
+                          color: cs.onSurface.withValues(alpha: 0.5),
                         ),
                       ),
                     ),
@@ -397,7 +680,7 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
                           _successController,
                           ..._bounceControllers,
                         ]),
-                        builder: (_, __) {
+                        builder: (_, _) {
                           final sv = _shakeController.value;
                           final shakeOffset = sin(sv * pi * 5) * 8 * (1 - sv);
                           final isSuccess = _successController.value > 0;
@@ -412,16 +695,17 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
                                   children: List.generate(_len, (i) {
                                     final hasErr = _error != null;
                                     Color borderCol;
-                                    if (isSuccess)
+                                    if (isSuccess) {
                                       borderCol = AppColors.teal;
-                                    else if (hasErr)
-                                      borderCol = cs.error.withOpacity(0.7);
-                                    else
-                                      borderCol = cs.outline.withOpacity(0.12);
+                                    } else if (hasErr) {
+                                      borderCol = cs.error.withValues(alpha: 0.7);
+                                    } else {
+                                      borderCol = cs.outline.withValues(alpha: 0.12);
+                                    }
 
                                     return Padding(
                                       padding: EdgeInsets.symmetric(
-                                        horizontal: w * 0.015,
+                                        horizontal: w * 0.008,
                                       ),
                                       child: FadeTransition(
                                         opacity: _boxOpacity(i),
@@ -493,7 +777,7 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
                             style: theme.textTheme.bodyMedium?.copyWith(
                               color: _canResend
                                   ? AppColors.teal
-                                  : cs.onSurface.withOpacity(0.35),
+                                  : cs.onSurface.withValues(alpha: 0.35),
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -510,25 +794,28 @@ class _OtpScreenState extends State<OtpScreen> with TickerProviderStateMixin {
             // زر الرجوع
             Positioned(
               top: MediaQuery.paddingOf(context).top + h * 0.01,
-              right: w * 0.04,
+              right: AppLocalizations.of(context).isArabic ? w * 0.04 : null,
+              left: AppLocalizations.of(context).isArabic ? null : w * 0.04,
               child: FadeTransition(
                 opacity: _logoOpacity,
                 child: GestureDetector(
-                  onTap: () {
-                    final r = GoRouter.of(context);
-                    r.canPop() ? r.pop() : r.go('/welcome');
+                  onTap: () async {
+                    await authNotifier.logOut();
+                    if (context.mounted) context.go('/welcome');
                   },
                   child: Container(
                     padding: EdgeInsets.all(h * 0.01),
                     decoration: BoxDecoration(
-                      color: cs.surface.withOpacity(isLight ? 0.7 : 0.2),
+                      color: cs.surface.withValues(alpha: isLight ? 0.7 : 0.2),
                       borderRadius: BorderRadius.circular(h * 0.012),
-                      border: Border.all(color: cs.outline.withOpacity(0.1)),
+                      border: Border.all(color: cs.outline.withValues(alpha: 0.1)),
                     ),
                     child: Icon(
-                      Icons.arrow_back_ios_new_rounded,
+                      AppLocalizations.of(context).isArabic
+                          ? Icons.arrow_forward_ios_rounded
+                          : Icons.arrow_back_ios_new_rounded,
                       size: h * 0.022,
-                      color: cs.onSurface.withOpacity(0.7),
+                      color: cs.onSurface.withValues(alpha: 0.7),
                     ),
                   ),
                 ),
@@ -567,10 +854,10 @@ class _OtpBox extends StatelessWidget {
     final h = MediaQuery.sizeOf(context).height;
     final radius = h * 0.02;
     final fill = isSuccess
-        ? AppColors.teal.withOpacity(isLight ? 0.06 : 0.1)
+        ? AppColors.teal.withValues(alpha: isLight ? 0.06 : 0.1)
         : (isLight
-              ? cs.surfaceContainerHighest.withOpacity(0.35)
-              : cs.surfaceContainerHighest.withOpacity(0.12));
+              ? cs.surfaceContainerHighest.withValues(alpha: 0.35)
+              : cs.surfaceContainerHighest.withValues(alpha: 0.12));
 
     return SizedBox(
       width: size,
@@ -595,7 +882,7 @@ class _OtpBox extends StatelessWidget {
             boxShadow: isSuccess
                 ? [
                     BoxShadow(
-                      color: AppColors.teal.withOpacity(0.15),
+                      color: AppColors.teal.withValues(alpha: 0.15),
                       blurRadius: size * 0.2,
                       spreadRadius: 1,
                     ),
@@ -607,8 +894,13 @@ class _OtpBox extends StatelessWidget {
             focusNode: focus,
             keyboardType: TextInputType.number,
             textAlign: TextAlign.center,
-            maxLength: 1,
-            style: theme.textTheme.headlineSmall?.copyWith(
+            // Allow multi-character input so SMS paste works. The parent
+            // onChanged distributes digits across boxes and trims this one.
+            // Digits-only filter prevents letter input from breaking layout.
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+            ],
+            style: theme.textTheme.titleLarge?.copyWith(
               fontWeight: FontWeight.w900,
               color: isSuccess ? AppColors.teal : cs.onSurface,
             ),
@@ -698,7 +990,7 @@ class _SubmitBtnState extends State<_SubmitBtn>
               boxShadow: ok
                   ? [
                       BoxShadow(
-                        color: AppColors.navy.withOpacity(0.3),
+                        color: AppColors.navy.withValues(alpha: 0.3),
                         blurRadius: h * 0.025,
                         offset: Offset(0, h * 0.01),
                       ),
@@ -720,7 +1012,7 @@ class _SubmitBtnState extends State<_SubmitBtn>
                   : AnimatedBuilder(
                       key: const ValueKey('t'),
                       animation: _shimmer,
-                      builder: (_, __) {
+                      builder: (_, _) {
                         final sx = -1.0 + (_shimmer.value * 3.0);
                         return ShaderMask(
                           shaderCallback: (b) => LinearGradient(
@@ -728,7 +1020,7 @@ class _SubmitBtnState extends State<_SubmitBtn>
                             end: Alignment(sx + 1, 0),
                             colors: [
                               Colors.white,
-                              Colors.white.withOpacity(0.6),
+                              Colors.white.withValues(alpha: 0.6),
                               Colors.white,
                             ],
                             stops: const [0.0, 0.5, 1.0],
@@ -775,7 +1067,7 @@ class _BgPainter extends CustomPainter {
         ..shader =
             RadialGradient(
               colors: [
-                AppColors.navy.withOpacity(isLight ? 0.05 : 0.1),
+                AppColors.navy.withValues(alpha: isLight ? 0.05 : 0.1),
                 Colors.transparent,
               ],
             ).createShader(
@@ -791,7 +1083,7 @@ class _BgPainter extends CustomPainter {
         ..shader =
             RadialGradient(
               colors: [
-                AppColors.teal.withOpacity(isLight ? 0.04 : 0.06),
+                AppColors.teal.withValues(alpha: isLight ? 0.04 : 0.06),
                 Colors.transparent,
               ],
             ).createShader(
@@ -799,14 +1091,15 @@ class _BgPainter extends CustomPainter {
             ),
     );
     final dp = Paint()
-      ..color = AppColors.teal.withOpacity(isLight ? 0.06 : 0.04);
+      ..color = AppColors.teal.withValues(alpha: isLight ? 0.06 : 0.04);
     final rng = Random(42);
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 6; i++) {
       canvas.drawCircle(
         Offset(rng.nextDouble() * w, rng.nextDouble() * h * 0.35),
         w * (0.004 + rng.nextDouble() * 0.006),
         dp,
       );
+    }
   }
 
   @override

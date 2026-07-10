@@ -1,12 +1,12 @@
-// ignore_for_file: deprecated_member_use
-
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
-import 'package:shoofha/app/theme/app_theme.dart';
+import 'package:shoofha/core/theme/app_colors.dart';
+import 'package:shoofha/core/widgets/premium_snackbar.dart';
 import 'package:shoofha/features/auth/application/auth_notifier.dart';
+import 'package:shoofha/core/localization/app_localizations.dart';
 
 class InterestCategory {
   final String id, title;
@@ -45,31 +45,19 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
       ],
     ),
     InterestCategory(
-      id: 'accessories',
-      title: 'إكسسوارات',
-      icon: Icons.watch_outlined,
+      id: 'food',
+      title: 'طعام ومشروبات',
+      icon: Icons.restaurant_outlined,
       subs: [
-        'Fashion Accessories',
-        'Personal Accessories',
-        'Style Accessories',
-        'Trendy Accessories',
-        'Everyday Accessories',
+        'Restaurants',
+        'Street Food',
+        'Healthy Food',
+        'Desserts',
+        'Cooking & Recipes',
       ],
     ),
     InterestCategory(
-      id: 'home',
-      title: 'بيت وديكور',
-      icon: Icons.chair_outlined,
-      subs: [
-        'Home Decoration',
-        'Furniture',
-        'Lighting',
-        'Smart Home',
-        'Kitchen & Dining',
-      ],
-    ),
-    InterestCategory(
-      id: 'electronics',
+      id: 'tech',
       title: 'إلكترونيات',
       icon: Icons.devices_other_outlined,
       subs: [
@@ -87,37 +75,194 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
       subs: ['Makeup', 'Skin Care', 'Hair Care', 'Perfumes', 'Nails'],
     ),
     InterestCategory(
-      id: 'sports',
-      title: 'رياضة وصحة',
-      icon: Icons.fitness_center_outlined,
+      id: 'furniture',
+      title: 'أثاث ومفروشات',
+      icon: Icons.chair_outlined,
       subs: [
-        'Gym & Workout',
-        'Running',
-        'Yoga & Meditation',
-        'Healthy Lifestyle',
-      ],
-    ),
-    InterestCategory(
-      id: 'food',
-      title: 'أكل ومطاعم',
-      icon: Icons.restaurant_outlined,
-      subs: [
-        'Restaurants',
-        'Street Food',
-        'Healthy Food',
-        'Desserts',
-        'Cooking & Recipes',
+        'Home Decoration',
+        'Furniture',
+        'Lighting',
+        'Smart Home',
+        'Kitchen & Dining',
       ],
     ),
     InterestCategory(
       id: 'gifts',
-      title: 'هدايا',
+      title: 'هدايا ومناسبات',
       icon: Icons.card_giftcard_outlined,
       subs: [
         'Birthday Gifts',
         'Occasion Gifts',
         'Customized Gifts',
         'Surprise Ideas',
+      ],
+    ),
+    InterestCategory(
+      id: 'education',
+      title: 'تعليم وتدريب',
+      icon: Icons.school_outlined,
+      subs: [
+        'Online Courses',
+        'Books & Reading',
+        'Language Learning',
+        'Professional Training',
+        'Workshops',
+      ],
+    ),
+    InterestCategory(
+      id: 'health',
+      title: 'صحة وطب',
+      icon: Icons.local_hospital_outlined,
+      subs: [
+        'Clinics',
+        'Pharmacy',
+        'Medical Supplies',
+        'Home Care',
+        'Nutrition',
+      ],
+    ),
+    InterestCategory(
+      id: 'tourism',
+      title: 'سياحة وسفر',
+      icon: Icons.flight_outlined,
+      subs: [
+        'Hotels',
+        'Trips & Tours',
+        'Flight Tickets',
+        'Car Rental',
+        'Sightseeing',
+      ],
+    ),
+    InterestCategory(
+      id: 'services',
+      title: 'خدمات',
+      icon: Icons.build_outlined,
+      subs: [
+        'Maintenance',
+        'Cleaning',
+        'Moving',
+        'Delivery',
+        'Design Services',
+      ],
+    ),
+    InterestCategory(
+      id: 'sports',
+      title: 'رياضة ولياقة',
+      icon: Icons.fitness_center_outlined,
+      subs: [
+        'Gym & Workout',
+        'Running',
+        'Yoga & Meditation',
+        'Sports Gear',
+        'Supplements',
+      ],
+    ),
+    InterestCategory(
+      id: 'automotive',
+      title: 'سيارات ومركبات',
+      icon: Icons.directions_car_outlined,
+      subs: [
+        'Spare Parts',
+        'Car Maintenance',
+        'Car Accessories',
+        'Insurance',
+        'Car Wash',
+      ],
+    ),
+    InterestCategory(
+      id: 'kids',
+      title: 'أطفال وأمومة',
+      icon: Icons.child_care_outlined,
+      subs: [
+        'Toys',
+        'Kids Clothing',
+        'Baby Essentials',
+        'Nurseries',
+        'Kids Education',
+      ],
+    ),
+    InterestCategory(
+      id: 'realestate',
+      title: 'عقارات',
+      icon: Icons.apartment_outlined,
+      subs: [
+        'Apartments',
+        'Villas',
+        'Land',
+        'Rentals',
+        'Investment',
+      ],
+    ),
+    InterestCategory(
+      id: 'pets',
+      title: 'حيوانات أليفة',
+      icon: Icons.pets_outlined,
+      subs: [
+        'Pet Food',
+        'Pet Accessories',
+        'Veterinary',
+        'Adoption',
+        'Pet Training',
+      ],
+    ),
+    InterestCategory(
+      id: 'digital',
+      title: 'خدمات رقمية',
+      icon: Icons.computer_outlined,
+      subs: [
+        'Programming',
+        'Graphic Design',
+        'Digital Marketing',
+        'Consulting',
+        'Content Creation',
+      ],
+    ),
+    InterestCategory(
+      id: 'books',
+      title: 'كتب وقرطاسية',
+      icon: Icons.menu_book_outlined,
+      subs: [
+        'Novels & Stories',
+        'Educational Books',
+        'Office Supplies',
+        'School Supplies',
+        'Notebooks & Planners',
+      ],
+    ),
+    InterestCategory(
+      id: 'handmade',
+      title: 'صناعة يدوية وحرف',
+      icon: Icons.gesture_outlined,
+      subs: [
+        'Crochet & Knitting',
+        'Woodwork',
+        'Ceramics & Pottery',
+        'Handmade Jewelry',
+        'Paintings & Art',
+      ],
+    ),
+    InterestCategory(
+      id: 'appliances',
+      title: 'أجهزة منزلية',
+      icon: Icons.kitchen_outlined,
+      subs: [
+        'Kitchen Appliances',
+        'Vacuum Cleaners',
+        'Air Conditioners',
+        'Washing Machines',
+        'Smart Home Gadgets',
+      ],
+    ),
+    InterestCategory(
+      id: 'grocery',
+      title: 'سوبرماركت وبقالة',
+      icon: Icons.local_grocery_store_outlined,
+      subs: [
+        'Fresh Fruits & Veggies',
+        'Dairy & Eggs',
+        'Snacks & Sweets',
+        'Beverages',
+        'Canned Food',
       ],
     ),
   ];
@@ -195,15 +340,18 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
     setState(() => _loading = true);
     HapticFeedback.mediumImpact();
     try {
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-      authNotifier.completeInterests();
+      // Save interests to backend and local storage
+      await authNotifier.saveInterests(_selected.toList());
       if (mounted) context.go('/app');
     } catch (e) {
       debugPrint('Interests error: $e');
-      if (mounted)
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('صار خطأ، حاول مرة ثانية')),
+      if (mounted) {
+        PremiumSnackBar.show(
+          context,
+          message: 'صار خطأ، حاول مرة ثانية',
+          type: SnackBarType.error,
         );
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -236,7 +384,7 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
 
   Widget _stag(int i, int t, {required Widget child}) => AnimatedBuilder(
     animation: _formController,
-    builder: (_, __) => SlideTransition(
+    builder: (_, _) => SlideTransition(
       position: _ss(i, t),
       child: FadeTransition(opacity: _so(i, t), child: child),
     ),
@@ -253,14 +401,14 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
     const total = 5;
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: AppLocalizations.of(context).isArabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         body: Stack(
           children: [
             Positioned.fill(
               child: AnimatedBuilder(
                 animation: _bgController,
-                builder: (_, __) => CustomPaint(
+                builder: (_, _) => CustomPaint(
                   painter: _BgPainter(
                     progress: _bgController.value,
                     brightness: theme.brightness,
@@ -293,14 +441,14 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
                                     color: isLight ? Colors.white : cs.surface,
                                     boxShadow: [
                                       BoxShadow(
-                                        color: AppColors.navy.withOpacity(
+                                        color: AppColors.navy.withValues(alpha: 
                                           isLight ? 0.12 : 0.4,
                                         ),
                                         blurRadius: h * 0.04,
                                         offset: Offset(0, h * 0.015),
                                       ),
                                       BoxShadow(
-                                        color: AppColors.teal.withOpacity(0.1),
+                                        color: AppColors.teal.withValues(alpha: 0.1),
                                         blurRadius: h * 0.06,
                                         spreadRadius: h * 0.005,
                                       ),
@@ -337,7 +485,7 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
                             child: Text(
                               'اختر $_min على الأقل عشان نخصص المحتوى لك',
                               style: theme.textTheme.bodyMedium?.copyWith(
-                                color: cs.onSurface.withOpacity(0.5),
+                                color: cs.onSurface.withValues(alpha: 0.5),
                               ),
                             ),
                           ),
@@ -354,8 +502,8 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
                                   ),
                                   decoration: BoxDecoration(
                                     color: _selected.length >= _min
-                                        ? AppColors.teal.withOpacity(0.12)
-                                        : cs.error.withOpacity(0.08),
+                                        ? AppColors.teal.withValues(alpha: 0.12)
+                                        : cs.error.withValues(alpha: 0.08),
                                     borderRadius: BorderRadius.circular(
                                       h * 0.008,
                                     ),
@@ -376,7 +524,7 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
                                       ? 'ممتاز! اختر أكثر لو حابب'
                                       : 'اختر ${_min - _selected.length} كمان',
                                   style: theme.textTheme.bodySmall?.copyWith(
-                                    color: cs.onSurface.withOpacity(0.45),
+                                    color: cs.onSurface.withValues(alpha: 0.45),
                                   ),
                                 ),
                               ],
@@ -394,7 +542,7 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
                               child: ListView.separated(
                                 scrollDirection: Axis.horizontal,
                                 itemCount: _cats.length,
-                                separatorBuilder: (_, __) =>
+                                separatorBuilder: (_, _) =>
                                     SizedBox(width: w * 0.02),
                                 itemBuilder: (_, i) {
                                   final cat = _cats[i];
@@ -417,16 +565,16 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
                                             ? AppColors.navy
                                             : (isLight
                                                   ? cs.surfaceContainerHighest
-                                                        .withOpacity(0.4)
+                                                        .withValues(alpha: 0.4)
                                                   : cs.surfaceContainerHighest
-                                                        .withOpacity(0.12)),
+                                                        .withValues(alpha: 0.12)),
                                         borderRadius: BorderRadius.circular(
                                           h * 0.028,
                                         ),
                                         border: Border.all(
                                           color: sel
                                               ? AppColors.navy
-                                              : cs.outline.withOpacity(0.1),
+                                              : cs.outline.withValues(alpha: 0.1),
                                         ),
                                       ),
                                       child: Row(
@@ -437,7 +585,7 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
                                             size: h * 0.02,
                                             color: sel
                                                 ? Colors.white
-                                                : cs.onSurface.withOpacity(0.6),
+                                                : cs.onSurface.withValues(alpha: 0.6),
                                           ),
                                           SizedBox(width: w * 0.015),
                                           Text(
@@ -447,7 +595,7 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
                                                   color: sel
                                                       ? Colors.white
                                                       : cs.onSurface
-                                                            .withOpacity(0.7),
+                                                            .withValues(alpha: 0.7),
                                                   fontWeight: sel
                                                       ? FontWeight.w700
                                                       : FontWeight.w500,
@@ -504,21 +652,21 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
                                     ),
                                     decoration: BoxDecoration(
                                       color: sel
-                                          ? AppColors.teal.withOpacity(
+                                          ? AppColors.teal.withValues(alpha: 
                                               isLight ? 0.12 : 0.18,
                                             )
                                           : (isLight
                                                 ? cs.surfaceContainerHighest
-                                                      .withOpacity(0.35)
+                                                      .withValues(alpha: 0.35)
                                                 : cs.surfaceContainerHighest
-                                                      .withOpacity(0.12)),
+                                                      .withValues(alpha: 0.12)),
                                       borderRadius: BorderRadius.circular(
                                         h * 0.025,
                                       ),
                                       border: Border.all(
                                         color: sel
-                                            ? AppColors.teal.withOpacity(0.7)
-                                            : cs.outline.withOpacity(0.08),
+                                            ? AppColors.teal.withValues(alpha: 0.7)
+                                            : cs.outline.withValues(alpha: 0.08),
                                       ),
                                     ),
                                     child: Text(
@@ -527,7 +675,7 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
                                           ?.copyWith(
                                             color: sel
                                                 ? AppColors.teal
-                                                : cs.onSurface.withOpacity(0.7),
+                                                : cs.onSurface.withValues(alpha: 0.7),
                                             fontWeight: sel
                                                 ? FontWeight.w700
                                                 : FontWeight.w500,
@@ -571,7 +719,8 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
             // زر الرجوع
             Positioned(
               top: MediaQuery.paddingOf(context).top + h * 0.01,
-              right: w * 0.04,
+              right: AppLocalizations.of(context).isArabic ? w * 0.04 : null,
+              left: AppLocalizations.of(context).isArabic ? null : w * 0.04,
               child: FadeTransition(
                 opacity: _logoOpacity,
                 child: GestureDetector(
@@ -582,14 +731,16 @@ class _ChooseInterestsScreenState extends State<ChooseInterestsScreen>
                   child: Container(
                     padding: EdgeInsets.all(h * 0.01),
                     decoration: BoxDecoration(
-                      color: cs.surface.withOpacity(isLight ? 0.7 : 0.2),
+                      color: cs.surface.withValues(alpha: isLight ? 0.7 : 0.2),
                       borderRadius: BorderRadius.circular(h * 0.012),
-                      border: Border.all(color: cs.outline.withOpacity(0.1)),
+                      border: Border.all(color: cs.outline.withValues(alpha: 0.1)),
                     ),
                     child: Icon(
-                      Icons.arrow_back_ios_new_rounded,
+                      AppLocalizations.of(context).isArabic
+                          ? Icons.arrow_forward_ios_rounded
+                          : Icons.arrow_back_ios_new_rounded,
                       size: h * 0.022,
-                      color: cs.onSurface.withOpacity(0.7),
+                      color: cs.onSurface.withValues(alpha: 0.7),
                     ),
                   ),
                 ),
@@ -669,7 +820,7 @@ class _SubmitBtnState extends State<_SubmitBtn>
               boxShadow: ok
                   ? [
                       BoxShadow(
-                        color: AppColors.navy.withOpacity(0.3),
+                        color: AppColors.navy.withValues(alpha: 0.3),
                         blurRadius: h * 0.025,
                         offset: Offset(0, h * 0.01),
                       ),
@@ -691,7 +842,7 @@ class _SubmitBtnState extends State<_SubmitBtn>
                   : AnimatedBuilder(
                       key: const ValueKey('t'),
                       animation: _shimmer,
-                      builder: (_, __) {
+                      builder: (_, _) {
                         final sx = -1.0 + (_shimmer.value * 3.0);
                         return ShaderMask(
                           shaderCallback: (b) => LinearGradient(
@@ -699,7 +850,7 @@ class _SubmitBtnState extends State<_SubmitBtn>
                             end: Alignment(sx + 1, 0),
                             colors: [
                               Colors.white,
-                              Colors.white.withOpacity(0.6),
+                              Colors.white.withValues(alpha: 0.6),
                               Colors.white,
                             ],
                             stops: const [0.0, 0.5, 1.0],
@@ -746,7 +897,7 @@ class _BgPainter extends CustomPainter {
         ..shader =
             RadialGradient(
               colors: [
-                AppColors.navy.withOpacity(isLight ? 0.05 : 0.1),
+                AppColors.navy.withValues(alpha: isLight ? 0.05 : 0.1),
                 Colors.transparent,
               ],
             ).createShader(
@@ -762,7 +913,7 @@ class _BgPainter extends CustomPainter {
         ..shader =
             RadialGradient(
               colors: [
-                AppColors.teal.withOpacity(isLight ? 0.04 : 0.06),
+                AppColors.teal.withValues(alpha: isLight ? 0.04 : 0.06),
                 Colors.transparent,
               ],
             ).createShader(
@@ -770,14 +921,15 @@ class _BgPainter extends CustomPainter {
             ),
     );
     final dp = Paint()
-      ..color = AppColors.teal.withOpacity(isLight ? 0.06 : 0.04);
+      ..color = AppColors.teal.withValues(alpha: isLight ? 0.06 : 0.04);
     final rng = Random(42);
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 5; i++) {
       canvas.drawCircle(
         Offset(rng.nextDouble() * w, rng.nextDouble() * h * 0.3),
         w * (0.004 + rng.nextDouble() * 0.006),
         dp,
       );
+    }
   }
 
   @override

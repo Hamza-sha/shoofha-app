@@ -96,7 +96,7 @@ class _AuthPrimaryButtonState extends State<AuthPrimaryButton>
                     boxShadow: _isEnabled
                         ? [
                             BoxShadow(
-                              color: AppColors.navy.withOpacity(0.25),
+                              color: AppColors.navy.withValues(alpha: 0.25),
                               blurRadius: height * 0.02,
                               offset: Offset(0, height * 0.008),
                             ),

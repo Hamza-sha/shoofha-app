@@ -1,9 +1,8 @@
-// ignore_for_file: deprecated_member_use
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shoofha/app/theme/app_theme.dart';
+import 'package:shoofha/core/theme/app_colors.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -119,7 +118,7 @@ class _SplashScreenState extends State<SplashScreen>
     if (!mounted) return;
     _pulseController.forward();
     _navTimer = Timer(const Duration(milliseconds: 1000), () {
-      if (mounted) context.go('/welcome');
+      if (mounted) context.go('/app');
     });
   }
 
@@ -152,7 +151,7 @@ class _SplashScreenState extends State<SplashScreen>
           Positioned.fill(
             child: AnimatedBuilder(
               animation: _bgController,
-              builder: (_, __) => CustomPaint(
+              builder: (_, _) => CustomPaint(
                 painter: _SplashBg(
                   progress: _bgController.value,
                   brightness: theme.brightness,
@@ -173,7 +172,7 @@ class _SplashScreenState extends State<SplashScreen>
                       _logoController,
                       _pulseController,
                     ]),
-                    builder: (_, __) => Stack(
+                    builder: (_, _) => Stack(
                       alignment: Alignment.center,
                       children: [
                         if (_pulseController.isAnimating ||
@@ -188,7 +187,7 @@ class _SplashScreenState extends State<SplashScreen>
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   border: Border.all(
-                                    color: AppColors.teal.withOpacity(0.3),
+                                    color: AppColors.teal.withValues(alpha: 0.3),
                                     width: 1.5,
                                   ),
                                 ),
@@ -205,7 +204,7 @@ class _SplashScreenState extends State<SplashScreen>
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 border: Border.all(
-                                  color: AppColors.teal.withOpacity(
+                                  color: AppColors.teal.withValues(alpha: 
                                     isLight ? 0.12 : 0.08,
                                   ),
                                   width: h * 0.002,
@@ -226,14 +225,14 @@ class _SplashScreenState extends State<SplashScreen>
                                 color: isLight ? Colors.white : cs.surface,
                                 boxShadow: [
                                   BoxShadow(
-                                    color: AppColors.navy.withOpacity(
+                                    color: AppColors.navy.withValues(alpha: 
                                       isLight ? 0.14 : 0.5,
                                     ),
                                     blurRadius: h * 0.05,
                                     offset: Offset(0, h * 0.015),
                                   ),
                                   BoxShadow(
-                                    color: AppColors.teal.withOpacity(
+                                    color: AppColors.teal.withValues(alpha: 
                                       isLight ? 0.1 : 0.15,
                                     ),
                                     blurRadius: h * 0.07,
@@ -262,7 +261,7 @@ class _SplashScreenState extends State<SplashScreen>
                     opacity: _textOpacity,
                     child: AnimatedBuilder(
                       animation: _shimmerController,
-                      builder: (_, __) {
+                      builder: (_, _) {
                         final sx = -1.0 + (_shimmerController.value * 3.0);
                         return ShaderMask(
                           shaderCallback: (b) => LinearGradient(
@@ -270,7 +269,7 @@ class _SplashScreenState extends State<SplashScreen>
                             end: Alignment(sx + 1, 0),
                             colors: [
                               isLight ? AppColors.navy : Colors.white,
-                              AppColors.teal.withOpacity(0.9),
+                              AppColors.teal.withValues(alpha: 0.9),
                               isLight ? AppColors.navy : Colors.white,
                             ],
                             stops: const [0.0, 0.5, 1.0],
@@ -294,7 +293,7 @@ class _SplashScreenState extends State<SplashScreen>
                   child: Text(
                     'Shop. Discover. Connect.',
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      color: cs.onSurface.withOpacity(0.4),
+                      color: cs.onSurface.withValues(alpha: 0.4),
                       fontWeight: FontWeight.w500,
                       letterSpacing: w * 0.003,
                     ),
@@ -331,8 +330,8 @@ class _SplashBg extends CustomPainter {
         ..shader =
             RadialGradient(
               colors: [
-                AppColors.navy.withOpacity(isLight ? 0.06 : 0.12),
-                AppColors.purple.withOpacity(isLight ? 0.02 : 0.04),
+                AppColors.navy.withValues(alpha: isLight ? 0.06 : 0.12),
+                AppColors.purple.withValues(alpha: isLight ? 0.02 : 0.04),
                 Colors.transparent,
               ],
               stops: const [0.0, 0.5, 1.0],
@@ -349,7 +348,7 @@ class _SplashBg extends CustomPainter {
         ..shader =
             RadialGradient(
               colors: [
-                AppColors.teal.withOpacity(isLight ? 0.05 : 0.08),
+                AppColors.teal.withValues(alpha: isLight ? 0.05 : 0.08),
                 Colors.transparent,
               ],
             ).createShader(
@@ -357,14 +356,15 @@ class _SplashBg extends CustomPainter {
             ),
     );
     final dp = Paint()
-      ..color = AppColors.teal.withOpacity(isLight ? 0.06 : 0.04);
+      ..color = AppColors.teal.withValues(alpha: isLight ? 0.06 : 0.04);
     final rng = Random(42);
-    for (int i = 0; i < 8; i++)
+    for (int i = 0; i < 8; i++) {
       canvas.drawCircle(
         Offset(rng.nextDouble() * w, rng.nextDouble() * h),
         w * (0.003 + rng.nextDouble() * 0.007),
         dp,
       );
+    }
   }
 
   @override

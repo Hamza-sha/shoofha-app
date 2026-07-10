@@ -1,0 +1,30 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git add:*)",
+      "Bash(git commit -m ':*)",
+      "Bash(where flutter:*)",
+      "Bash(flutter --version)",
+      "Bash(flutter analyze:*)",
+      "Bash(dart analyze:*)",
+      "Bash(wc -l \"C:/Users/USER/Desktop/shoofhaclaudeversion/lib/features/merchant/presentation/screens/\"*.dart)",
+      "Bash(flutter pub:*)",
+      "Bash(python3 -c \" import sys, json for line in sys.stdin: try: obj = json.loads\\(line.strip\\(\\)\\) if obj.get\\('type'\\) == 'summary': print\\(obj.get\\('summary', ''\\)\\) except: pass \")",
+      "Bash(python3 -c ':*)",
+      "Bash(python3)",
+      "Bash(xargs grep:*)",
+      "Bash(grep -r \"moderat\\\\|report\\\\|flag\\\\|suspend\\\\|ban\\\\|block\\\\|is_active\\\\|is_verified\" /c/Users/USER/Desktop/shoofhaclaudeversion/backend/app/models/*.py)",
+      "Bash(pip install:*)",
+      "Bash(python -m uvicorn main:app --reload --port 8000)",
+      "Bash(curl -s http://localhost:8000/health)",
+      "Bash(netstat -ano)",
+      "Bash(findstr \":8000\")",
+      "Bash(tasklist //FI \"PID eq 6196\")",
+      "Bash(tasklist /FI \"PID eq 6196\")",
+      "Bash(python -m uvicorn main:app --reload --host 0.0.0.0 --port 8080)",
+      "Bash(curl -s http://localhost:8080/health)",
+      "Bash(curl -s -X POST http://localhost:8080/api/v1/admin/seed-admin)",
+      "Bash(python -c \"from passlib.context import CryptContext; ctx = CryptContext\\(schemes=['bcrypt'], deprecated='auto'\\); print\\(ctx.hash\\('test'\\)\\)\")"
+    ]
+  }
+}

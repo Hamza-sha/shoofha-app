@@ -87,8 +87,8 @@ class _AuthHeaderState extends State<AuthHeader>
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: [
-                    primaryColor.withOpacity(0.2),
-                    primaryColor.withOpacity(0.05),
+                    primaryColor.withValues(alpha: 0.2),
+                    primaryColor.withValues(alpha: 0.05),
                   ],
                 ),
               ),
@@ -120,14 +120,14 @@ class _AuthHeaderState extends State<AuthHeader>
                       width: backSize,
                       height: backSize,
                       decoration: BoxDecoration(
-                        color: cs.surface.withOpacity(
+                        color: cs.surface.withValues(alpha: 
                           Theme.of(context).brightness == Brightness.light
                               ? 0.65
                               : 0.18,
                         ),
                         borderRadius: BorderRadius.circular(backRadius),
                         border: Border.all(
-                          color: cs.outline.withOpacity(
+                          color: cs.outline.withValues(alpha: 
                             Theme.of(context).brightness == Brightness.light
                                 ? 0.25
                                 : 0.18,
@@ -135,9 +135,11 @@ class _AuthHeaderState extends State<AuthHeader>
                         ),
                       ),
                       child: Icon(
-                        Icons.arrow_back_ios_new_rounded,
+                        Directionality.of(context) == TextDirection.rtl
+                            ? Icons.arrow_forward_ios_rounded
+                            : Icons.arrow_back_ios_new_rounded,
                         size: backSize * 0.45,
-                        color: cs.onSurface.withOpacity(0.9),
+                        color: cs.onSurface.withValues(alpha: 0.9),
                       ),
                     ),
                   ),

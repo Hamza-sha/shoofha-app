@@ -7,6 +7,14 @@ class StoreModel {
   final double rating;
   final double distanceKm;
   final Color color; // لون مميز لكل متجر
+  final String? description;
+  final String? phone;
+  final double? latitude;
+  final double? longitude;
+  // Verification: true once admin has approved the store's KYC docs.
+  // Drives the ✓ badge across explore / profile / cards.
+  final bool isVerified;
+  final List<String> tags; // ميزات المتجر (Amenities)
 
   const StoreModel({
     required this.id,
@@ -15,7 +23,46 @@ class StoreModel {
     required this.rating,
     required this.distanceKm,
     required this.color,
+    this.description,
+    this.phone,
+    this.latitude,
+    this.longitude,
+    this.isVerified = false,
+    this.tags = const [],
   });
+
+  factory StoreModel.fromApi(Map<String, dynamic> json) {
+    // Generate a consistent color from the store id
+    final hash = json['id']?.hashCode ?? 0;
+    final colors = [
+      const Color(0xFF6A1B9A),
+      const Color(0xFF1B5E20),
+      const Color(0xFFD32F2F),
+      const Color(0xFF1565C0),
+      const Color(0xFFE65100),
+      const Color(0xFF4A148C),
+    ];
+    final color = colors[hash.abs() % colors.length];
+
+    return StoreModel(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      category: json['category']?.toString() ?? '',
+      rating: (json['rating'] as num?)?.toDouble() ?? 0.0,
+      distanceKm: (json['distance_km'] as num?)?.toDouble() ?? 0.0,
+      color: color,
+      description: json['description']?.toString(),
+      phone: json['phone']?.toString(),
+      latitude: (json['latitude'] as num?)?.toDouble(),
+      longitude: (json['longitude'] as num?)?.toDouble(),
+      // Backend sends both `is_verified` (boolean alias) and
+      // `verification_status` ("approved" / "pending" / etc). Either is
+      // a valid signal — accept whichever arrives.
+      isVerified: (json['is_verified'] == true) ||
+          (json['verification_status']?.toString() == 'approved'),
+      tags: (json['tags'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
+    );
+  }
 }
 
 class StoreProduct {
@@ -24,6 +71,8 @@ class StoreProduct {
   final String name;
   final String description;
   final double price;
+  final double? discountPrice;
+  final String? imageUrl;
   final Color color;
 
   const StoreProduct({
@@ -32,20 +81,45 @@ class StoreProduct {
     required this.name,
     required this.description,
     required this.price,
+    this.discountPrice,
+    this.imageUrl,
     required this.color,
   });
+
+  factory StoreProduct.fromApi(Map<String, dynamic> json) {
+    final hash = json['id']?.hashCode ?? 0;
+    final colors = [
+      const Color(0xFF8D6E63),
+      const Color(0xFF5D4037),
+      const Color(0xFF3E2723),
+      const Color(0xFF1B5E20),
+      const Color(0xFF2E7D32),
+      const Color(0xFFD32F2F),
+    ];
+    final color = colors[hash.abs() % colors.length];
+
+    return StoreProduct(
+      id: json['id']?.toString() ?? '',
+      storeId: json['store_id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      description: json['description']?.toString() ?? '',
+      price: (json['price'] as num?)?.toDouble() ?? 0.0,
+      discountPrice: (json['discount_price'] as num?)?.toDouble(),
+      imageUrl: json['image_url']?.toString(),
+      color: color,
+    );
+  }
 }
 
-/// ✅ UPDATED: Reels Model (Video) + Stats + subtitle
+/// Reels Model (Video) + Stats + subtitle
 class StoreReel {
   final String id;
   final String storeId;
   final String title;
-  final String subtitle; // اختياري
+  final String subtitle;
   final String videoUrl;
   final Color thumbColor;
 
-  // ✅ stats
   final int likes;
   final int saves;
   final int views;
@@ -61,6 +135,31 @@ class StoreReel {
     this.saves = 0,
     this.views = 0,
   });
+
+  factory StoreReel.fromApi(Map<String, dynamic> json) {
+    final hash = json['id']?.hashCode ?? 0;
+    final colors = [
+      const Color(0xFF6A1B9A),
+      const Color(0xFF7B1FA2),
+      const Color(0xFF8E24AA),
+      const Color(0xFF1B5E20),
+      const Color(0xFF2E7D32),
+      const Color(0xFFD32F2F),
+    ];
+    final color = colors[hash.abs() % colors.length];
+
+    return StoreReel(
+      id: json['id']?.toString() ?? '',
+      storeId: json['store_id']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      subtitle: json['subtitle']?.toString() ?? '',
+      videoUrl: json['video_url']?.toString() ?? '',
+      thumbColor: color,
+      likes: (json['likes'] as num?)?.toInt() ?? 0,
+      saves: (json['saves'] as num?)?.toInt() ?? 0,
+      views: (json['views'] as num?)?.toInt() ?? 0,
+    );
+  }
 }
 
 /// متاجر تجريبية
@@ -72,6 +171,7 @@ const List<StoreModel> kStores = [
     rating: 4.7,
     distanceKm: 1.3,
     color: Color(0xFF6A1B9A),
+    tags: ['wifi_free', 'outdoor_seating', 'card_payment'],
   ),
   StoreModel(
     id: 'fit-zone',
@@ -80,6 +180,7 @@ const List<StoreModel> kStores = [
     rating: 4.5,
     distanceKm: 2.8,
     color: Color(0xFF1B5E20),
+    tags: ['parking', 'card_payment'],
   ),
   StoreModel(
     id: 'pizza-house',
@@ -88,6 +189,7 @@ const List<StoreModel> kStores = [
     rating: 4.6,
     distanceKm: 0.9,
     color: Color(0xFFD32F2F),
+    tags: ['wifi_free', 'parking', 'delivery', 'family_friendly'],
   ),
 ];
 

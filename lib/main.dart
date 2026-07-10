@@ -5,17 +5,85 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'package:shoofha/app/router/app_router.dart';
 import 'package:shoofha/app/theme/app_theme.dart';
+import 'package:shoofha/core/api/api_client.dart';
 import 'package:shoofha/core/localization/app_localizations.dart';
 import 'package:shoofha/features/settings/application/settings_controller.dart';
 
 // ✅ جديد: استرجاع حالة تسجيل الدخول والاهتمامات قبل تشغيل التطبيق
 import 'package:shoofha/features/auth/application/auth_notifier.dart';
 
+import 'package:shoofha/core/widgets/shoofha_error_widget.dart';
+
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:shoofha/core/services/push_notif_service.dart';
+import 'package:shoofha/core/services/stripe_service.dart';
+import 'package:shoofha/core/services/crashlytics_service.dart';
+import 'package:shoofha/core/services/analytics_service.dart';
+import 'package:shoofha/core/services/remote_config_service.dart';
+import 'package:shoofha/core/services/app_check_service.dart';
+import 'package:shoofha/core/services/google_auth_service.dart';
+import 'package:shoofha/core/services/firebase_auth_service.dart';
+import 'package:shoofha/firebase_options.dart';
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  try {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+
+    // Initialize Firebase services in parallel where possible
+    await Future.wait([
+      CrashlyticsService.initialize(),
+      AppCheckService.initialize(),
+      RemoteConfigService.initialize(),
+      StripeService.init('pk_test_placeholder'),
+      GoogleAuthService.initialize(),   // ✅ Required for google_sign_in v7
+      FirebaseAuthService.ensureSignedIn(), // ✅ Anonymous sign-in so Storage/Firestore rules pass
+    ]);
+
+  } catch (e) {
+    debugPrint('Firebase init error: $e');
+  }
+
+  // Unified Error Handling for Flutter errors
+  ErrorWidget.builder = (FlutterErrorDetails details) {
+    return ShoofhaErrorWidget(errorDetails: details);
+  };
+
+  // Hook the API client's 401 detector so a stale token (e.g. after a dev
+  // DB reset or a SECRET_KEY rotation) triggers an automatic logout +
+  // redirect to /welcome instead of leaving the user staring at endless
+  // "توكن غير صالح" errors. The callback is set BEFORE restore() because
+  // refreshFromBackend fires inside restore and might immediately 401.
+  ApiClient.onUnauthorized = () async {
+    if (authNotifier.user == null) return; // already logged out
+    debugPrint('[auth] global 401 → forcing logout');
+    await authNotifier.logOut();
+  };
+
   // ✅ مهم: restore لحالة Auth قبل ما يشتغل router redirects
   await authNotifier.restore();
+
+  // Sync Crashlytics & Analytics user context after auth restore
+  if (authNotifier.isLoggedIn && authNotifier.user != null) {
+    final user = authNotifier.user!;
+    CrashlyticsService.setUserId(user.id);
+    CrashlyticsService.setUserRole(user.role);
+    AnalyticsService.setUserId(user.id);
+    AnalyticsService.setUserRole(user.role);
+  }
+
+  // Initialize push notifications after auth is ready
+  try {
+    PushNotifService.navigatorKey = rootNavigatorKey;
+    await PushNotifService.initialize();
+  } catch (e) {
+    debugPrint('Push notification init error: $e');
+  }
 
   runApp(const ProviderScope(child: ShoofhaApp()));
 }

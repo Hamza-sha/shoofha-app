@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:shoofha/core/theme/app_colors.dart';
+import 'package:shoofha/core/widgets/premium_snackbar.dart';
 import 'package:shoofha/features/main_shell/presentation/main_shell.dart';
+import 'package:shoofha/core/localization/app_localizations.dart';
 
 class OrderSuccessArgs {
   final String orderId;
@@ -161,7 +163,7 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen>
     final ringSize = checkSize * 1.35;
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: AppLocalizations.of(context).isArabic ? TextDirection.rtl : TextDirection.ltr,
       child: PopScope(
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {
@@ -194,7 +196,7 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen>
                           _ringController,
                           _checkController,
                         ]),
-                        builder: (_, __) => Stack(
+                        builder: (_, _) => Stack(
                           alignment: Alignment.center,
                           children: [
                             FadeTransition(
@@ -207,7 +209,7 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen>
                                   decoration: BoxDecoration(
                                     shape: BoxShape.circle,
                                     border: Border.all(
-                                      color: AppColors.teal.withOpacity(0.25),
+                                      color: AppColors.teal.withValues(alpha: 0.25),
                                       width: 2,
                                     ),
                                   ),
@@ -222,7 +224,7 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen>
                                   width: checkSize,
                                   height: checkSize,
                                   decoration: BoxDecoration(
-                                    color: AppColors.teal.withOpacity(0.15),
+                                    color: AppColors.teal.withValues(alpha: 0.15),
                                     shape: BoxShape.circle,
                                   ),
                                   child: Icon(
@@ -259,7 +261,7 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen>
                             Text(
                               'رح نبلّشك بتحديثات حالة الطلب أول بأول.',
                               style: theme.textTheme.bodyMedium?.copyWith(
-                                color: Colors.white.withOpacity(0.75),
+                                color: Colors.white.withValues(alpha: 0.75),
                               ),
                               textAlign: TextAlign.center,
                             ),
@@ -279,10 +281,10 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen>
                           width: double.infinity,
                           padding: EdgeInsets.all(w * 0.05),
                           decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.08),
+                            color: Colors.white.withValues(alpha: 0.08),
                             borderRadius: BorderRadius.circular(h * 0.02),
                             border: Border.all(
-                              color: Colors.white.withOpacity(0.15),
+                              color: Colors.white.withValues(alpha: 0.15),
                             ),
                           ),
                           child: Column(
@@ -294,7 +296,7 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen>
                                       'رقم الطلب: ${widget.args.orderId}',
                                       style: theme.textTheme.bodyMedium
                                           ?.copyWith(
-                                            color: Colors.white.withOpacity(
+                                            color: Colors.white.withValues(alpha: 
                                               0.9,
                                             ),
                                             fontWeight: FontWeight.w600,
@@ -310,20 +312,15 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen>
                                       );
                                       HapticFeedback.lightImpact();
                                       if (!context.mounted) return;
-                                      ScaffoldMessenger.of(
+                                      PremiumSnackBar.show(
                                         context,
-                                      ).clearSnackBars();
-                                      ScaffoldMessenger.of(
-                                        context,
-                                      ).showSnackBar(
-                                        const SnackBar(
-                                          content: Text('تم نسخ رقم الطلب ✅'),
-                                        ),
+                                        message: 'تم نسخ رقم الطلب ✅',
+                                        type: SnackBarType.success,
                                       );
                                     },
                                     child: Icon(
                                       Icons.copy_rounded,
-                                      color: Colors.white.withOpacity(0.7),
+                                      color: Colors.white.withValues(alpha: 0.7),
                                       size: h * 0.022,
                                     ),
                                   ),
@@ -337,7 +334,7 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen>
                                   Text(
                                     'الإجمالي:',
                                     style: theme.textTheme.bodyMedium?.copyWith(
-                                      color: Colors.white.withOpacity(0.8),
+                                      color: Colors.white.withValues(alpha: 0.8),
                                     ),
                                   ),
                                   Text(
@@ -383,7 +380,7 @@ class _OrderSuccessScreenState extends State<OrderSuccessScreen>
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: Colors.white,
                                 side: BorderSide(
-                                  color: Colors.white.withOpacity(0.4),
+                                  color: Colors.white.withValues(alpha: 0.4),
                                 ),
                               ),
                               child: const Text('الرجوع للرئيسية'),

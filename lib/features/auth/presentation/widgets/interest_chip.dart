@@ -37,25 +37,25 @@ class _InterestChipState extends State<InterestChip> {
     final radius = h * 0.03;
 
     final bg = widget.selected
-        ? cs.secondary.withOpacity(
+        ? cs.secondary.withValues(alpha: 
             theme.brightness == Brightness.light ? 0.16 : 0.22,
           )
-        : cs.surfaceContainerHighest.withOpacity(
+        : cs.surfaceContainerHighest.withValues(alpha: 
             theme.brightness == Brightness.light ? 0.55 : 0.16,
           );
 
     final border = widget.selected
-        ? cs.secondary.withOpacity(0.85)
-        : cs.outline.withOpacity(
+        ? cs.secondary.withValues(alpha: 0.85)
+        : cs.outline.withValues(alpha: 
             theme.brightness == Brightness.light ? 0.18 : 0.28,
           );
 
     final iconColor = widget.selected
         ? cs.secondary
-        : cs.onSurface.withOpacity(0.75);
+        : cs.onSurface.withValues(alpha: 0.75);
     final textColor = widget.selected
         ? cs.secondary
-        : cs.onSurface.withOpacity(0.85);
+        : cs.onSurface.withValues(alpha: 0.85);
 
     return GestureDetector(
       onTapDown: (_) => _press(true),

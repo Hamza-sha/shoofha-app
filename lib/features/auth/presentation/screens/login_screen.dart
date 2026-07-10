@@ -1,13 +1,16 @@
-// ignore_for_file: deprecated_member_use
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shoofha/app/theme/app_theme.dart';
+import 'package:shoofha/core/theme/app_colors.dart';
+import 'package:shoofha/core/api/api_client.dart';
 import 'package:shoofha/features/auth/application/auth_notifier.dart';
+import 'package:shoofha/core/localization/app_localizations.dart';
+import 'package:shoofha/core/widgets/premium_snackbar.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  final String? from;
+  const LoginScreen({super.key, this.from});
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
@@ -30,22 +33,29 @@ class _LoginScreenState extends State<LoginScreen>
       _emailCtrl.text.trim().isNotEmpty &&
       _passCtrl.text.trim().isNotEmpty;
 
-  String? _valEmail(String v) {
+  String? _valIdentifier(String v) {
     final t = v.trim();
     if (t.isEmpty) return null;
-    return (t.contains('@') && t.contains('.') && t.length >= 5)
-        ? null
-        : 'البريد الإلكتروني غير صحيح';
+    if (t.contains('@')) {
+      return (t.contains('.') && t.length >= 5)
+          ? null
+          : 'email_invalid';
+    }
+    final cleanPhone = t.replaceAll(RegExp(r'[^0-9]'), '');
+    if (cleanPhone.length >= 8) {
+      return null;
+    }
+    return 'invalid_email_or_phone';
   }
 
   String? _valPass(String v) {
     final t = v.trim();
     if (t.isEmpty) return null;
-    return t.length >= 6 ? null : 'كلمة المرور 6 أحرف على الأقل';
+    return t.length >= 6 ? null : 'password_too_short';
   }
 
   void _validate() => setState(() {
-    _emailErr = _valEmail(_emailCtrl.text);
+    _emailErr = _valIdentifier(_emailCtrl.text);
     _passErr = _valPass(_passCtrl.text);
   });
 
@@ -108,7 +118,20 @@ class _LoginScreenState extends State<LoginScreen>
   Future<void> _onLogin() async {
     if (_loading) return;
     _validate();
-    if (!_canSubmit) return;
+    if (!_canSubmit) {
+      String msg = 'يرجى تعبئة جميع الحقول بشكل صحيح';
+      if (_emailCtrl.text.trim().isEmpty) {
+        msg = 'يرجى إدخال البريد الإلكتروني أو رقم الهاتف';
+      } else if (_passCtrl.text.trim().isEmpty) {
+        msg = 'يرجى إدخال كلمة المرور';
+      } else if (_emailErr != null) {
+        msg = 'البريد الإلكتروني أو رقم الهاتف غير صالح';
+      } else if (_passErr != null) {
+        msg = 'كلمة المرور قصيرة جداً (6 رموز على الأقل)';
+      }
+      PremiumSnackBar.show(context, message: msg, type: SnackBarType.info);
+      return;
+    }
     setState(() => _loading = true);
     HapticFeedback.mediumImpact();
     try {
@@ -116,12 +139,78 @@ class _LoginScreenState extends State<LoginScreen>
         email: _emailCtrl.text.trim(),
         password: _passCtrl.text.trim(),
       );
-      if (mounted) context.go('/app');
+      if (mounted) context.go(widget.from ?? '/app');
+    } on ApiException catch (e) {
+      if (mounted) {
+        PremiumSnackBar.show(
+          context,
+          message: e.message,
+          type: SnackBarType.error,
+        );
+      }
     } catch (e) {
       debugPrint('Login error: $e');
+      if (mounted) {
+        PremiumSnackBar.show(
+          context,
+          message: AppLocalizations.of(context).tr('general_error_retry'),
+          type: SnackBarType.error,
+        );
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _onGoogleLogin() async {
+    if (_loading) return;
+    setState(() => _loading = true);
+    HapticFeedback.mediumImpact();
+    try {
+      await authNotifier.signInWithGoogle();
+      if (mounted) {
+        if (authNotifier.user != null) {
+          context.go(widget.from ?? '/app');
+        }
+      }
+    } catch (e) {
+      debugPrint('Google Login error: $e');
+      if (mounted) {
+        PremiumSnackBar.show(
+          context,
+          message: AppLocalizations.of(context).tr(_friendlyGoogleError(e)),
+          type: SnackBarType.error,
+          duration: const Duration(seconds: 4),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// Translate Google sign-in exceptions into plain Arabic. The previous
+  /// version printed the first 50 chars of `e.toString()` which leaked
+  /// raw `PlatformException(sign_in_canceled, ...)` strings — looked
+  /// broken to users and exposed implementation detail.
+  String _friendlyGoogleError(Object e) {
+    final s = e.toString();
+    if (s.contains('sign_in_canceled') ||
+        s.contains('SIGN_IN_CANCELLED') ||
+        s.contains('cancelled')) {
+      return 'login_cancelled';
+    }
+    if (s.contains('network_error') ||
+        s.contains('SocketException') ||
+        s.contains('TimeoutException')) {
+      return 'google_network_error';
+    }
+    if (s.contains('sign_in_failed') || s.contains('SIGN_IN_FAILED')) {
+      return 'google_login_failed';
+    }
+    if (s.contains('account-exists-with-different-credential')) {
+      return 'email_already_registered_diff';
+    }
+    return 'google_login_failed';
   }
 
   Animation<double> _so(int i, int t) {
@@ -151,7 +240,7 @@ class _LoginScreenState extends State<LoginScreen>
 
   Widget _stag(int i, int t, {required Widget child}) => AnimatedBuilder(
     animation: _formCtrl,
-    builder: (_, __) => SlideTransition(
+    builder: (_, _) => SlideTransition(
       position: _ss(i, t),
       child: FadeTransition(opacity: _so(i, t), child: child),
     ),
@@ -167,19 +256,39 @@ class _LoginScreenState extends State<LoginScreen>
     final h = size.height;
     const total = 7;
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: AppLocalizations.of(context).isArabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         body: Stack(
           children: [
             Positioned.fill(
               child: AnimatedBuilder(
                 animation: _bgCtrl,
-                builder: (_, __) => CustomPaint(
+                builder: (_, _) => CustomPaint(
                   painter: _LBg(
                     progress: _bgCtrl.value,
                     brightness: theme.brightness,
                   ),
                 ),
+              ),
+            ),
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + 10,
+              left: AppLocalizations.of(context).isArabic ? null : 16,
+              right: AppLocalizations.of(context).isArabic ? 16 : null,
+              child: IconButton(
+                icon: Icon(
+                  AppLocalizations.of(context).isArabic
+                      ? Icons.arrow_forward_ios_rounded
+                      : Icons.arrow_back_ios_new_rounded,
+                  color: cs.onSurface,
+                ),
+                onPressed: () {
+                  if (context.canPop()) {
+                    context.pop();
+                  } else {
+                    context.go('/welcome');
+                  }
+                },
               ),
             ),
             SafeArea(
@@ -202,14 +311,14 @@ class _LoginScreenState extends State<LoginScreen>
                               color: isLight ? Colors.white : cs.surface,
                               boxShadow: [
                                 BoxShadow(
-                                  color: AppColors.navy.withOpacity(
+                                  color: AppColors.navy.withValues(alpha: 
                                     isLight ? 0.12 : 0.4,
                                   ),
                                   blurRadius: h * 0.04,
                                   offset: Offset(0, h * 0.015),
                                 ),
                                 BoxShadow(
-                                  color: AppColors.teal.withOpacity(0.1),
+                                  color: AppColors.teal.withValues(alpha: 0.1),
                                   blurRadius: h * 0.06,
                                   spreadRadius: h * 0.005,
                                 ),
@@ -250,7 +359,7 @@ class _LoginScreenState extends State<LoginScreen>
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: isLight
                               ? const Color(0xFF4A4A5A)
-                              : cs.onSurface.withOpacity(0.6),
+                              : cs.onSurface.withValues(alpha: 0.6),
                         ),
                       ),
                     ),
@@ -261,11 +370,11 @@ class _LoginScreenState extends State<LoginScreen>
                       child: _Field(
                         ctrl: _emailCtrl,
                         focus: _emailFocus,
-                        label: 'البريد الإلكتروني',
-                        hint: 'you@example.com',
-                        icon: Icons.email_outlined,
+                        label: AppLocalizations.of(context).tr('email_or_phone'),
+                        hint: 'you@example.com / 07XXXXXXXX',
+                        icon: Icons.person_outline_rounded,
                         error: _emailErr,
-                        keyboardType: TextInputType.emailAddress,
+                        keyboardType: TextInputType.text,
                         action: TextInputAction.next,
                         onSubmit: (_) => _passFocus.requestFocus(),
                       ),
@@ -290,30 +399,25 @@ class _LoginScreenState extends State<LoginScreen>
                             _obscure
                                 ? Icons.visibility_off_outlined
                                 : Icons.visibility_outlined,
-                            color: cs.onSurface.withOpacity(0.4),
+                            color: cs.onSurface.withValues(alpha: 0.4),
                             size: h * 0.024,
                           ),
                         ),
                       ),
                     ),
-                    SizedBox(height: h * 0.008),
+                    SizedBox(height: h * 0.015),
                     _stag(
                       3,
                       total,
                       child: Align(
                         alignment: AlignmentDirectional.centerEnd,
-                        child: TextButton(
-                          onPressed: () {},
-                          style: TextButton.styleFrom(
-                            padding: EdgeInsets.zero,
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
+                        child: GestureDetector(
+                          onTap: () => context.push('/forgot-password'),
                           child: Text(
-                            'نسيت كلمة المرور؟',
+                            'هل نسيت كلمة المرور؟',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: AppColors.teal,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
@@ -337,19 +441,19 @@ class _LoginScreenState extends State<LoginScreen>
                       child: Row(
                         children: [
                           Expanded(
-                            child: Divider(color: cs.outline.withOpacity(0.15)),
+                            child: Divider(color: cs.outline.withValues(alpha: 0.15)),
                           ),
                           Padding(
                             padding: EdgeInsets.symmetric(horizontal: w * 0.04),
                             child: Text(
                               'أو سجل دخولك بـ',
                               style: theme.textTheme.bodySmall?.copyWith(
-                                color: cs.onSurface.withOpacity(0.4),
+                                color: cs.onSurface.withValues(alpha: 0.4),
                               ),
                             ),
                           ),
                           Expanded(
-                            child: Divider(color: cs.outline.withOpacity(0.15)),
+                            child: Divider(color: cs.outline.withValues(alpha: 0.15)),
                           ),
                         ],
                       ),
@@ -358,24 +462,12 @@ class _LoginScreenState extends State<LoginScreen>
                     _stag(
                       6,
                       total,
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: _SocialBtn(
-                              icon: Icons.g_mobiledata,
-                              label: 'Google',
-                              onTap: () {},
-                            ),
-                          ),
-                          SizedBox(width: w * 0.03),
-                          Expanded(
-                            child: _SocialBtn(
-                              icon: Icons.apple,
-                              label: 'Apple',
-                              onTap: () {},
-                            ),
-                          ),
-                        ],
+                      // Apple sign-in is not implemented yet, so we show
+                      // Google only to avoid a dead button.
+                      child: _SocialBtn(
+                        icon: Icons.g_mobiledata,
+                        label: 'Google',
+                        onTap: _onGoogleLogin,
                       ),
                     ),
                     SizedBox(height: h * 0.04),
@@ -384,16 +476,16 @@ class _LoginScreenState extends State<LoginScreen>
                       total,
                       child: Center(
                         child: GestureDetector(
-                          onTap: () => context.go('/signup'),
+                          onTap: () => context.pushReplacement('/signup'),
                           child: RichText(
                             text: TextSpan(
                               style: theme.textTheme.bodyMedium?.copyWith(
-                                color: cs.onSurface.withOpacity(0.6),
+                                color: cs.onSurface.withValues(alpha: 0.6),
                               ),
                               children: [
                                 const TextSpan(text: 'ما عندك حساب؟ '),
                                 TextSpan(
-                                  text: 'سجّل الآن',
+                                  text: AppLocalizations.of(context).tr('signup_now'),
                                   style: TextStyle(
                                     color: AppColors.teal,
                                     fontWeight: FontWeight.w800,
@@ -410,32 +502,7 @@ class _LoginScreenState extends State<LoginScreen>
                 ),
               ),
             ),
-            Positioned(
-              top: MediaQuery.paddingOf(context).top + h * 0.01,
-              right: w * 0.04,
-              child: FadeTransition(
-                opacity: _logoOp,
-                child: GestureDetector(
-                  onTap: () {
-                    final r = GoRouter.of(context);
-                    r.canPop() ? r.pop() : r.go('/welcome');
-                  },
-                  child: Container(
-                    padding: EdgeInsets.all(h * 0.01),
-                    decoration: BoxDecoration(
-                      color: cs.surface.withOpacity(isLight ? 0.7 : 0.2),
-                      borderRadius: BorderRadius.circular(h * 0.012),
-                      border: Border.all(color: cs.outline.withOpacity(0.1)),
-                    ),
-                    child: Icon(
-                      Icons.arrow_back_ios_new_rounded,
-                      size: h * 0.022,
-                      color: cs.onSurface.withOpacity(0.7),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+
           ],
         ),
       ),
@@ -484,7 +551,7 @@ class _Field extends StatelessWidget {
             fontWeight: FontWeight.w700,
             color: isLight
                 ? const Color(0xFF2D2D3A)
-                : cs.onSurface.withOpacity(0.7),
+                : cs.onSurface.withValues(alpha: 0.7),
           ),
         ),
         SizedBox(height: h * 0.008),
@@ -492,12 +559,12 @@ class _Field extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(h * 0.018),
             color: isLight
-                ? cs.surfaceContainerHighest.withOpacity(0.35)
-                : cs.surfaceContainerHighest.withOpacity(0.12),
+                ? cs.surfaceContainerHighest.withValues(alpha: 0.35)
+                : cs.surfaceContainerHighest.withValues(alpha: 0.12),
             border: Border.all(
               color: hasErr
-                  ? cs.error.withOpacity(0.6)
-                  : cs.outline.withOpacity(0.08),
+                  ? cs.error.withValues(alpha: 0.6)
+                  : cs.outline.withValues(alpha: 0.08),
               width: hasErr ? 1.5 : 1,
             ),
           ),
@@ -514,7 +581,7 @@ class _Field extends StatelessWidget {
             decoration: InputDecoration(
               hintText: hint,
               hintStyle: theme.textTheme.bodyMedium?.copyWith(
-                color: cs.onSurface.withOpacity(0.25),
+                color: cs.onSurface.withValues(alpha: 0.25),
               ),
               prefixIcon: Padding(
                 padding: EdgeInsetsDirectional.only(
@@ -524,7 +591,7 @@ class _Field extends StatelessWidget {
                 child: Icon(
                   icon,
                   size: h * 0.024,
-                  color: cs.onSurface.withOpacity(0.35),
+                  color: cs.onSurface.withValues(alpha: 0.35),
                 ),
               ),
               prefixIconConstraints: BoxConstraints(minWidth: h * 0.05),
@@ -625,7 +692,7 @@ class _ShimmerBtnState extends State<_ShimmerBtn>
               boxShadow: ok
                   ? [
                       BoxShadow(
-                        color: AppColors.navy.withOpacity(0.3),
+                        color: AppColors.navy.withValues(alpha: 0.3),
                         blurRadius: h * 0.025,
                         offset: Offset(0, h * 0.01),
                       ),
@@ -647,7 +714,7 @@ class _ShimmerBtnState extends State<_ShimmerBtn>
                   : AnimatedBuilder(
                       key: const ValueKey('t'),
                       animation: _sh,
-                      builder: (_, __) {
+                      builder: (_, _) {
                         final sx = -1.0 + (_sh.value * 3.0);
                         return ShaderMask(
                           shaderCallback: (b) => LinearGradient(
@@ -655,7 +722,7 @@ class _ShimmerBtnState extends State<_ShimmerBtn>
                             end: Alignment(sx + 1, 0),
                             colors: [
                               Colors.white,
-                              Colors.white.withOpacity(0.6),
+                              Colors.white.withValues(alpha: 0.6),
                               Colors.white,
                             ],
                             stops: const [0.0, 0.5, 1.0],
@@ -716,17 +783,17 @@ class _SocialBtnState extends State<_SocialBtn> {
           height: h * 0.058,
           decoration: BoxDecoration(
             color: isLight
-                ? cs.surfaceContainerHighest.withOpacity(0.35)
-                : cs.surfaceContainerHighest.withOpacity(0.12),
+                ? cs.surfaceContainerHighest.withValues(alpha: 0.35)
+                : cs.surfaceContainerHighest.withValues(alpha: 0.12),
             borderRadius: BorderRadius.circular(h * 0.016),
-            border: Border.all(color: cs.outline.withOpacity(0.1)),
+            border: Border.all(color: cs.outline.withValues(alpha: 0.1)),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(
                 widget.icon,
-                color: cs.onSurface.withOpacity(0.65),
+                color: cs.onSurface.withValues(alpha: 0.65),
                 size: h * 0.028,
               ),
               SizedBox(width: w * 0.02),
@@ -734,7 +801,7 @@ class _SocialBtnState extends State<_SocialBtn> {
                 widget.label,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   fontWeight: FontWeight.w600,
-                  color: cs.onSurface.withOpacity(0.7),
+                  color: cs.onSurface.withValues(alpha: 0.7),
                 ),
               ),
             ],
@@ -767,8 +834,8 @@ class _LBg extends CustomPainter {
         ..shader =
             RadialGradient(
               colors: [
-                AppColors.navy.withOpacity(isLight ? 0.06 : 0.12),
-                AppColors.purple.withOpacity(isLight ? 0.02 : 0.04),
+                AppColors.navy.withValues(alpha: isLight ? 0.06 : 0.12),
+                AppColors.purple.withValues(alpha: isLight ? 0.02 : 0.04),
                 Colors.transparent,
               ],
               stops: const [0.0, 0.6, 1.0],
@@ -785,7 +852,7 @@ class _LBg extends CustomPainter {
         ..shader =
             RadialGradient(
               colors: [
-                AppColors.teal.withOpacity(isLight ? 0.04 : 0.08),
+                AppColors.teal.withValues(alpha: isLight ? 0.04 : 0.08),
                 Colors.transparent,
               ],
             ).createShader(
@@ -793,14 +860,15 @@ class _LBg extends CustomPainter {
             ),
     );
     final dp = Paint()
-      ..color = AppColors.teal.withOpacity(isLight ? 0.07 : 0.05);
+      ..color = AppColors.teal.withValues(alpha: isLight ? 0.07 : 0.05);
     final rng = Random(42);
-    for (int i = 0; i < 8; i++)
+    for (int i = 0; i < 8; i++) {
       canvas.drawCircle(
         Offset(rng.nextDouble() * w, rng.nextDouble() * h * 0.4),
         w * (0.004 + rng.nextDouble() * 0.008),
         dp,
       );
+    }
   }
 
   @override

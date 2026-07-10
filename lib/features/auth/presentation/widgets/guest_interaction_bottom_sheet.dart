@@ -34,7 +34,7 @@ Future<void> showGuestInteractionBottomSheet(BuildContext context) async {
                 decoration: BoxDecoration(
                   color: Theme.of(
                     context,
-                  ).colorScheme.onSurface.withOpacity(0.15),
+                  ).colorScheme.onSurface.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(999),
                 ),
               ),
@@ -52,7 +52,7 @@ Future<void> showGuestInteractionBottomSheet(BuildContext context) async {
                 height: 1.4,
                 color: Theme.of(
                   context,
-                ).colorScheme.onSurface.withOpacity(0.75),
+                ).colorScheme.onSurface.withValues(alpha: 0.75),
               ),
             ),
             SizedBox(height: h * 0.02),

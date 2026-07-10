@@ -1,13 +1,16 @@
-// ignore_for_file: deprecated_member_use
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shoofha/app/theme/app_theme.dart';
+import 'package:shoofha/core/theme/app_colors.dart';
+import 'package:shoofha/core/api/api_client.dart';
 import 'package:shoofha/features/auth/application/auth_notifier.dart';
+import 'package:shoofha/core/widgets/premium_snackbar.dart';
+import 'package:shoofha/core/localization/app_localizations.dart';
 
 class SignupScreen extends StatefulWidget {
-  const SignupScreen({super.key});
+  final String? from;
+  const SignupScreen({super.key, this.from});
   @override
   State<SignupScreen> createState() => _SignupScreenState();
 }
@@ -36,11 +39,10 @@ class _SignupScreenState extends State<SignupScreen>
   late final Animation<double> _logoScale, _logoOp;
 
   bool _isValidEmail(String v) {
-    final t = v.trim();
-    if (t.isEmpty) return false;
-    final a = t.indexOf('@');
-    final d = t.lastIndexOf('.');
-    return a > 0 && d > a + 1 && d < t.length - 1;
+    final emailRegex = RegExp(
+      r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$',
+    );
+    return emailRegex.hasMatch(v.trim());
   }
 
   bool _isValidPhone(String v) =>
@@ -62,8 +64,9 @@ class _SignupScreenState extends State<SignupScreen>
   @override
   void initState() {
     super.initState();
-    for (final c in [_nameC, _emailC, _phoneC, _passC, _confC])
+    for (final c in [_nameC, _emailC, _phoneC, _passC, _confC]) {
       c.addListener(_lv);
+    }
     _bgCtrl = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 8),
@@ -102,6 +105,9 @@ class _SignupScreenState extends State<SignupScreen>
     _formCtrl.forward();
   }
 
+  /// Live validator: only fires when a field is non-empty so the user
+  /// doesn't see "الحقل مطلوب" before they've started typing. The
+  /// "required when empty" check fires only on submit (see _validateForSubmit).
   void _lv() {
     if (!mounted) return;
     final n = _nameC.text.trim();
@@ -112,25 +118,75 @@ class _SignupScreenState extends State<SignupScreen>
     setState(() {
       _nameE = n.isEmpty
           ? null
-          : (n.length < 2 ? 'الاسم حرفين على الأقل' : null);
+          : (n.length < 2 ? AppLocalizations.of(context).tr('name_min_len') : null);
       _emailE = (!_useEmail || e.isEmpty)
           ? null
-          : (_isValidEmail(e) ? null : 'البريد غير صحيح');
+          : (_isValidEmail(e) ? null : AppLocalizations.of(context).tr('email_invalid'));
       _phoneE = ph.isEmpty
           ? null
-          : (_isValidPhone(ph) ? null : 'الرقم غير صحيح');
-      _passE = p.isEmpty ? null : (p.length < 6 ? '6 أحرف على الأقل' : null);
-      _confE = c.isEmpty ? null : (c == p ? null : 'غير متطابقة');
+          : (_isValidPhone(ph) ? null : AppLocalizations.of(context).tr('phone_invalid'));
+      _passE = p.isEmpty ? null : (p.length < 6 ? AppLocalizations.of(context).tr('pass_min_len') : null);
+      _confE = c.isEmpty ? null : (c == p ? null : AppLocalizations.of(context).tr('pass_mismatch'));
     });
+  }
+
+  /// Submit-time validator: ALSO marks empty required fields as invalid.
+  /// Without this the live validator skipped empty fields, so a user
+  /// could tap "Sign up" with everything blank and just see a screen
+  /// shake — no inline guidance about WHICH field needed input.
+  /// Returns true when the form is fully ready to submit.
+  bool _validateForSubmit() {
+    final n = _nameC.text.trim();
+    final e = _emailC.text.trim();
+    final ph = _phoneC.text.trim();
+    final p = _passC.text.trim();
+    final c = _confC.text.trim();
+    setState(() {
+      _nameE = n.isEmpty
+          ? AppLocalizations.of(context).tr('name_required')
+          : (n.length < 2 ? AppLocalizations.of(context).tr('name_min_len') : null);
+      if (_useEmail) {
+        _emailE = e.isEmpty
+            ? AppLocalizations.of(context).tr('email_required')
+            : (_isValidEmail(e) ? null : AppLocalizations.of(context).tr('email_invalid'));
+      } else {
+        _emailE = null;
+      }
+      if (_useEmail) {
+        _phoneE = ph.isEmpty
+            ? null
+            : (_isValidPhone(ph) ? null : AppLocalizations.of(context).tr('phone_invalid'));
+      } else {
+        _phoneE = ph.isEmpty
+            ? AppLocalizations.of(context).tr('phone_required')
+            : (_isValidPhone(ph) ? null : AppLocalizations.of(context).tr('phone_invalid'));
+      }
+      _passE = p.isEmpty
+          ? AppLocalizations.of(context).tr('pass_required')
+          : (p.length < 6 ? AppLocalizations.of(context).tr('pass_min_len') : null);
+      _confE = c.isEmpty
+          ? AppLocalizations.of(context).tr('confirm_password')
+          : (c == p ? null : AppLocalizations.of(context).tr('pass_mismatch'));
+      _termsE = _agree ? null : AppLocalizations.of(context).tr('agree_terms_required');
+    });
+    return _nameE == null &&
+        _emailE == null &&
+        _phoneE == null &&
+        _passE == null &&
+        _confE == null &&
+        _termsE == null;
   }
 
   Future<void> _onSignup() async {
     if (_loading) return;
-    _lv();
-    if (!_agree) setState(() => _termsE = 'لازم توافق');
-    if (!_canSubmit) {
+    if (!_validateForSubmit()) {
       _shakeCtrl.forward(from: 0.0);
       HapticFeedback.mediumImpact();
+      String msg = 'يرجى تصحيح الأخطاء وتعبئة جميع الحقول المطلوبة';
+      if (!_agree) {
+        msg = 'يجب الموافقة على الشروط والأحكام للمتابعة';
+      }
+      PremiumSnackBar.show(context, message: msg, type: SnackBarType.info);
       return;
     }
     setState(() => _loading = true);
@@ -142,9 +198,30 @@ class _SignupScreenState extends State<SignupScreen>
         phone: _phoneC.text.trim(),
         password: _passC.text.trim(),
       );
-      if (mounted) context.go('/otp');
+      if (mounted) {
+        final dest = widget.from != null ? '?from=${Uri.encodeComponent(widget.from!)}' : '';
+        context.go('/otp$dest');
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        PremiumSnackBar.show(
+          context,
+          message: e.message,
+          type: SnackBarType.error,
+        );
+      }
     } catch (e) {
       debugPrint('Signup: $e');
+      if (mounted) {
+        final msg = e.toString();
+        final displayMsg = msg.length > 50 ? "${msg.substring(0, 50)}..." : msg;
+        PremiumSnackBar.show(
+          context,
+          message: 'خطأ: $displayMsg',
+          type: SnackBarType.error,
+          duration: const Duration(seconds: 4),
+        );
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -152,8 +229,12 @@ class _SignupScreenState extends State<SignupScreen>
 
   @override
   void dispose() {
-    for (final c in [_nameC, _emailC, _phoneC, _passC, _confC]) c.dispose();
-    for (final f in [_nameF, _emailF, _phoneF, _passF, _confF]) f.dispose();
+    for (final c in [_nameC, _emailC, _phoneC, _passC, _confC]) {
+      c.dispose();
+    }
+    for (final f in [_nameF, _emailF, _phoneF, _passF, _confF]) {
+      f.dispose();
+    }
     _bgCtrl.dispose();
     _logoCtrl.dispose();
     _formCtrl.dispose();
@@ -188,7 +269,7 @@ class _SignupScreenState extends State<SignupScreen>
 
   Widget _stag(int i, int t, {required Widget child}) => AnimatedBuilder(
     animation: _formCtrl,
-    builder: (_, __) => SlideTransition(
+    builder: (_, _) => SlideTransition(
       position: _ss(i, t),
       child: FadeTransition(opacity: _so(i, t), child: child),
     ),
@@ -204,14 +285,14 @@ class _SignupScreenState extends State<SignupScreen>
     final h = size.height;
     const total = 10;
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: AppLocalizations.of(context).isArabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         body: Stack(
           children: [
             Positioned.fill(
               child: AnimatedBuilder(
                 animation: _bgCtrl,
-                builder: (_, __) => CustomPaint(
+                builder: (_, _) => CustomPaint(
                   painter: _SBg(
                     progress: _bgCtrl.value,
                     brightness: theme.brightness,
@@ -248,14 +329,14 @@ class _SignupScreenState extends State<SignupScreen>
                                 color: isLight ? Colors.white : cs.surface,
                                 boxShadow: [
                                   BoxShadow(
-                                    color: AppColors.navy.withOpacity(
+                                    color: AppColors.navy.withValues(alpha: 
                                       isLight ? 0.12 : 0.4,
                                     ),
                                     blurRadius: h * 0.04,
                                     offset: Offset(0, h * 0.015),
                                   ),
                                   BoxShadow(
-                                    color: AppColors.teal.withOpacity(0.1),
+                                    color: AppColors.teal.withValues(alpha: 0.1),
                                     blurRadius: h * 0.06,
                                     spreadRadius: h * 0.005,
                                   ),
@@ -277,7 +358,7 @@ class _SignupScreenState extends State<SignupScreen>
                         0,
                         total,
                         child: Text(
-                          'إنشاء حساب جديد',
+                          AppLocalizations.of(context).tr('signup_title'),
                           style: theme.textTheme.headlineMedium?.copyWith(
                             fontWeight: FontWeight.w900,
                             letterSpacing: -0.5,
@@ -292,11 +373,11 @@ class _SignupScreenState extends State<SignupScreen>
                         0,
                         total,
                         child: Text(
-                          'انضم لـ Shoofha واستكشف عالم التسوق',
+                          AppLocalizations.of(context).tr('signup_subtitle'),
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: isLight
                                 ? const Color(0xFF4A4A5A)
-                                : cs.onSurface.withOpacity(0.6),
+                                : cs.onSurface.withValues(alpha: 0.6),
                           ),
                         ),
                       ),
@@ -323,8 +404,8 @@ class _SignupScreenState extends State<SignupScreen>
                         child: _F(
                           ctrl: _nameC,
                           focus: _nameF,
-                          label: 'الاسم الكامل',
-                          hint: 'أدخل اسمك',
+                          label: AppLocalizations.of(context).tr('name'),
+                          hint: AppLocalizations.of(context).tr('enter_name'),
                           icon: Icons.person_outline_rounded,
                           error: _nameE,
                           action: TextInputAction.next,
@@ -340,7 +421,7 @@ class _SignupScreenState extends State<SignupScreen>
                           child: _F(
                             ctrl: _emailC,
                             focus: _emailF,
-                            label: 'البريد الإلكتروني',
+                            label: AppLocalizations.of(context).tr('email'),
                             hint: 'you@example.com',
                             icon: Icons.email_outlined,
                             error: _emailE,
@@ -356,7 +437,7 @@ class _SignupScreenState extends State<SignupScreen>
                           child: _F(
                             ctrl: _phoneC,
                             focus: _phoneF,
-                            label: 'رقم الهاتف (اختياري)',
+                            label: AppLocalizations.of(context).tr('phone_optional'),
                             hint: '07XXXXXXXX',
                             icon: Icons.phone_outlined,
                             error: _phoneE,
@@ -372,7 +453,7 @@ class _SignupScreenState extends State<SignupScreen>
                           child: _F(
                             ctrl: _phoneC,
                             focus: _phoneF,
-                            label: 'رقم الهاتف',
+                            label: AppLocalizations.of(context).tr('phone'),
                             hint: '07XXXXXXXX',
                             icon: Icons.phone_outlined,
                             error: _phoneE,
@@ -388,7 +469,7 @@ class _SignupScreenState extends State<SignupScreen>
                         child: _F(
                           ctrl: _passC,
                           focus: _passF,
-                          label: 'كلمة المرور',
+                          label: AppLocalizations.of(context).tr('password'),
                           hint: '••••••••',
                           icon: Icons.lock_outline_rounded,
                           error: _passE,
@@ -401,7 +482,7 @@ class _SignupScreenState extends State<SignupScreen>
                               _obscP
                                   ? Icons.visibility_off_outlined
                                   : Icons.visibility_outlined,
-                              color: cs.onSurface.withOpacity(0.4),
+                              color: cs.onSurface.withValues(alpha: 0.4),
                               size: h * 0.024,
                             ),
                           ),
@@ -414,7 +495,7 @@ class _SignupScreenState extends State<SignupScreen>
                         child: _F(
                           ctrl: _confC,
                           focus: _confF,
-                          label: 'تأكيد كلمة المرور',
+                          label: AppLocalizations.of(context).tr('confirm_password'),
                           hint: '••••••••',
                           icon: Icons.lock_outline_rounded,
                           error: _confE,
@@ -427,7 +508,7 @@ class _SignupScreenState extends State<SignupScreen>
                               _obscC
                                   ? Icons.visibility_off_outlined
                                   : Icons.visibility_outlined,
-                              color: cs.onSurface.withOpacity(0.4),
+                              color: cs.onSurface.withValues(alpha: 0.4),
                               size: h * 0.024,
                             ),
                           ),
@@ -440,7 +521,7 @@ class _SignupScreenState extends State<SignupScreen>
                         child: _Chk(
                           value: _agree,
                           error: _termsE,
-                          label: 'أوافق على شروط وأحكام Shoofha',
+                          label: AppLocalizations.of(context).tr('agree_terms'),
                           onChanged: (v) => setState(() {
                             _agree = v ?? false;
                             _termsE = null;
@@ -453,7 +534,7 @@ class _SignupScreenState extends State<SignupScreen>
                         total,
                         child: _Chk(
                           value: _updates,
-                          label: 'أبلغني بالعروض والتحديثات',
+                          label: AppLocalizations.of(context).tr('notify_offers'),
                           onChanged: (v) =>
                               setState(() => _updates = v ?? false),
                         ),
@@ -465,7 +546,7 @@ class _SignupScreenState extends State<SignupScreen>
                         child: _ShimmerBtn(
                           loading: _loading,
                           enabled: _canSubmit,
-                          label: 'إنشاء حساب',
+                          label: AppLocalizations.of(context).tr('signup'),
                           onTap: _onSignup,
                         ),
                       ),
@@ -475,16 +556,16 @@ class _SignupScreenState extends State<SignupScreen>
                         total,
                         child: Center(
                           child: GestureDetector(
-                            onTap: () => context.go('/login'),
+                            onTap: () => context.pushReplacement('/login'),
                             child: RichText(
                               text: TextSpan(
                                 style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: cs.onSurface.withOpacity(0.6),
+                                  color: cs.onSurface.withValues(alpha: 0.6),
                                 ),
                                 children: [
-                                  const TextSpan(text: 'عندك حساب؟ '),
+                                  TextSpan(text: AppLocalizations.of(context).tr('have_account')),
                                   TextSpan(
-                                    text: 'سجّل دخولك',
+                                    text: AppLocalizations.of(context).tr('login_cta'),
                                     style: TextStyle(
                                       color: AppColors.teal,
                                       fontWeight: FontWeight.w800,
@@ -503,29 +584,23 @@ class _SignupScreenState extends State<SignupScreen>
               ),
             ),
             Positioned(
-              top: MediaQuery.paddingOf(context).top + h * 0.01,
-              right: w * 0.04,
-              child: FadeTransition(
-                opacity: _logoOp,
-                child: GestureDetector(
-                  onTap: () {
-                    final r = GoRouter.of(context);
-                    r.canPop() ? r.pop() : r.go('/welcome');
-                  },
-                  child: Container(
-                    padding: EdgeInsets.all(h * 0.01),
-                    decoration: BoxDecoration(
-                      color: cs.surface.withOpacity(isLight ? 0.7 : 0.2),
-                      borderRadius: BorderRadius.circular(h * 0.012),
-                      border: Border.all(color: cs.outline.withOpacity(0.1)),
-                    ),
-                    child: Icon(
-                      Icons.arrow_back_ios_new_rounded,
-                      size: h * 0.022,
-                      color: cs.onSurface.withOpacity(0.7),
-                    ),
-                  ),
+              top: MediaQuery.paddingOf(context).top + 10,
+              left: AppLocalizations.of(context).isArabic ? null : 16,
+              right: AppLocalizations.of(context).isArabic ? 16 : null,
+              child: IconButton(
+                icon: Icon(
+                  AppLocalizations.of(context).isArabic
+                      ? Icons.arrow_forward_ios_rounded
+                      : Icons.arrow_back_ios_new_rounded,
+                  color: cs.onSurface,
                 ),
+                onPressed: () {
+                  if (context.canPop()) {
+                    context.pop();
+                  } else {
+                    context.go('/welcome');
+                  }
+                },
               ),
             ),
           ],
@@ -553,14 +628,14 @@ class _Tabs extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(h * 0.016),
         color: isLight
-            ? cs.surfaceContainerHighest.withOpacity(0.35)
-            : cs.surfaceContainerHighest.withOpacity(0.12),
-        border: Border.all(color: cs.outline.withOpacity(0.08)),
+            ? cs.surfaceContainerHighest.withValues(alpha: 0.35)
+            : cs.surfaceContainerHighest.withValues(alpha: 0.12),
+        border: Border.all(color: cs.outline.withValues(alpha: 0.08)),
       ),
       child: Row(
         children: [
           _TTab(
-            label: 'بريد إلكتروني',
+            label: AppLocalizations.of(context).tr('email_tab'),
             sel: useEmail,
             onTap: () {
               HapticFeedback.selectionClick();
@@ -568,7 +643,7 @@ class _Tabs extends StatelessWidget {
             },
           ),
           _TTab(
-            label: 'رقم هاتف',
+            label: AppLocalizations.of(context).tr('phone_tab'),
             sel: !useEmail,
             onTap: () {
               HapticFeedback.selectionClick();
@@ -604,7 +679,7 @@ class _TTab extends StatelessWidget {
             child: Text(
               label,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: sel ? Colors.white : cs.onSurface.withOpacity(0.6),
+                color: sel ? Colors.white : cs.onSurface.withValues(alpha: 0.6),
                 fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
               ),
             ),
@@ -656,7 +731,7 @@ class _F extends StatelessWidget {
             fontWeight: FontWeight.w700,
             color: isLight
                 ? const Color(0xFF2D2D3A)
-                : cs.onSurface.withOpacity(0.7),
+                : cs.onSurface.withValues(alpha: 0.7),
           ),
         ),
         SizedBox(height: h * 0.008),
@@ -664,12 +739,12 @@ class _F extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(h * 0.018),
             color: isLight
-                ? cs.surfaceContainerHighest.withOpacity(0.35)
-                : cs.surfaceContainerHighest.withOpacity(0.12),
+                ? cs.surfaceContainerHighest.withValues(alpha: 0.35)
+                : cs.surfaceContainerHighest.withValues(alpha: 0.12),
             border: Border.all(
               color: hasErr
-                  ? cs.error.withOpacity(0.6)
-                  : cs.outline.withOpacity(0.08),
+                  ? cs.error.withValues(alpha: 0.6)
+                  : cs.outline.withValues(alpha: 0.08),
               width: hasErr ? 1.5 : 1,
             ),
           ),
@@ -686,7 +761,7 @@ class _F extends StatelessWidget {
             decoration: InputDecoration(
               hintText: hint,
               hintStyle: theme.textTheme.bodyMedium?.copyWith(
-                color: cs.onSurface.withOpacity(0.25),
+                color: cs.onSurface.withValues(alpha: 0.25),
               ),
               prefixIcon: Padding(
                 padding: EdgeInsetsDirectional.only(
@@ -696,7 +771,7 @@ class _F extends StatelessWidget {
                 child: Icon(
                   icon,
                   size: h * 0.024,
-                  color: cs.onSurface.withOpacity(0.35),
+                  color: cs.onSurface.withValues(alpha: 0.35),
                 ),
               ),
               prefixIconConstraints: BoxConstraints(minWidth: h * 0.05),
@@ -767,7 +842,7 @@ class _Chk extends StatelessWidget {
               child: Text(
                 label,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: cs.onSurface.withOpacity(0.6),
+                  color: cs.onSurface.withValues(alpha: 0.6),
                 ),
               ),
             ),
@@ -856,7 +931,7 @@ class _ShimmerBtnState extends State<_ShimmerBtn>
               boxShadow: ok
                   ? [
                       BoxShadow(
-                        color: AppColors.navy.withOpacity(0.3),
+                        color: AppColors.navy.withValues(alpha: 0.3),
                         blurRadius: h * 0.025,
                         offset: Offset(0, h * 0.01),
                       ),
@@ -878,7 +953,7 @@ class _ShimmerBtnState extends State<_ShimmerBtn>
                   : AnimatedBuilder(
                       key: const ValueKey('t'),
                       animation: _sh,
-                      builder: (_, __) {
+                      builder: (_, _) {
                         final sx = -1.0 + (_sh.value * 3.0);
                         return ShaderMask(
                           shaderCallback: (b) => LinearGradient(
@@ -886,7 +961,7 @@ class _ShimmerBtnState extends State<_ShimmerBtn>
                             end: Alignment(sx + 1, 0),
                             colors: [
                               Colors.white,
-                              Colors.white.withOpacity(0.6),
+                              Colors.white.withValues(alpha: 0.6),
                               Colors.white,
                             ],
                             stops: const [0.0, 0.5, 1.0],
@@ -935,7 +1010,7 @@ class _SBg extends CustomPainter {
         ..shader =
             RadialGradient(
               colors: [
-                AppColors.navy.withOpacity(isLight ? 0.05 : 0.1),
+                AppColors.navy.withValues(alpha: isLight ? 0.05 : 0.1),
                 Colors.transparent,
               ],
             ).createShader(
@@ -951,7 +1026,7 @@ class _SBg extends CustomPainter {
         ..shader =
             RadialGradient(
               colors: [
-                AppColors.teal.withOpacity(isLight ? 0.04 : 0.06),
+                AppColors.teal.withValues(alpha: isLight ? 0.04 : 0.06),
                 Colors.transparent,
               ],
             ).createShader(
@@ -959,14 +1034,15 @@ class _SBg extends CustomPainter {
             ),
     );
     final dp = Paint()
-      ..color = AppColors.teal.withOpacity(isLight ? 0.06 : 0.04);
+      ..color = AppColors.teal.withValues(alpha: isLight ? 0.06 : 0.04);
     final rng = Random(42);
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 6; i++) {
       canvas.drawCircle(
         Offset(rng.nextDouble() * w, rng.nextDouble() * h * 0.35),
         w * (0.004 + rng.nextDouble() * 0.006),
         dp,
       );
+    }
   }
 
   @override

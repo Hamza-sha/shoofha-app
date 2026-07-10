@@ -4,11 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:shoofha/core/responsive/responsive.dart';
 import 'package:shoofha/core/theme/app_colors.dart';
+import 'package:shoofha/core/widgets/empty_state.dart';
 import 'package:shoofha/features/main_shell/presentation/main_shell.dart';
 
 // ✅ Real stores + favorites provider
+import 'package:shoofha/core/api/store_api.dart';
 import 'package:shoofha/features/store/domain/store_models.dart';
 import 'package:shoofha/features/social/application/reactions_controller.dart';
+import 'package:shoofha/core/localization/app_localizations.dart';
 
 class FavoritesScreen extends ConsumerStatefulWidget {
   const FavoritesScreen({super.key});
@@ -22,16 +25,44 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen>
   late final TabController _tabController;
   String _query = '';
 
+  // Real followed stores fetched from the backend. The old code filtered
+  // the local mock `kStores` list against `favoriteStoreIds`, which never
+  // matched real backend store UUIDs — so following any real store left
+  // the favorites tab empty. This holds the actual server-side list.
+  List<StoreModel> _followedStores = const [];
+  bool _loadingFollowed = true;
+
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    // Down to 1 tab — only "Stores" is wired to real data. The other two
+    // (Offers / Products) were `_dummyOffers` / `_dummyProducts` mock
+    // lists that would have shipped fake data to users. Hidden until a
+    // real wishlist API exists for products and an offers feed lands.
+    _tabController = TabController(length: 1, vsync: this);
+    _loadFollowed();
   }
 
   @override
   void dispose() {
     _tabController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadFollowed() async {
+    try {
+      final res = await StoreApi.getMyFollowing();
+      final list = (res['stores'] as List? ?? []).cast<dynamic>();
+      if (!mounted) return;
+      setState(() {
+        _followedStores = list
+            .map((s) => StoreModel.fromApi(s as Map<String, dynamic>))
+            .toList();
+        _loadingFollowed = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingFollowed = false);
+    }
   }
 
   void _safeBack(BuildContext context) {
@@ -44,11 +75,6 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen>
     context.go('/app');
   }
 
-  void _goExplore(BuildContext context) {
-    MainShellTabs.goExplore();
-    context.go('/app');
-  }
-
   @override
   Widget build(BuildContext context) {
     final w = Responsive.width(context);
@@ -56,18 +82,26 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen>
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
 
-    // ✅ Stores favorites from provider
+    // Watch the IDs so a follow/unfollow elsewhere triggers a refetch and
+    // the visible list keeps in sync. The actual store objects come from
+    // the backend (see `_loadFollowed`) — `kStores` was mock data that
+    // never matched real UUIDs.
     final favoriteStoreIds = ref.watch(
       reactionsControllerProvider.select((s) => s.favoriteStoreIds),
     );
 
-    final favStores = kStores
-        .where((s) => favoriteStoreIds.contains(s.id))
-        .toList(growable: false);
+    // If the backend list is shorter than the optimistic local set, the
+    // user just unfollowed something and we need a refresh — but only
+    // if we're not already loading. (Re-watching IDs triggers rebuild.)
+    if (!_loadingFollowed &&
+        favoriteStoreIds.length != _followedStores.length) {
+      // Schedule out of build to avoid setState-in-build warning.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadFollowed();
+      });
+    }
 
-    // ⚠️ لسا Dummy (لحد ما تربطهم بريلز/منتجات حقيقية)
-    final favOffers = _dummyOffers;
-    final favProducts = _dummyProducts;
+    final favStores = _followedStores;
 
     bool matches(String text) {
       final q = _query.trim().toLowerCase();
@@ -75,28 +109,20 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen>
       return text.toLowerCase().contains(q);
     }
 
-    final filteredOffers = favOffers.where((o) {
-      return matches(o.title) || matches(o.storeName) || matches(o.badge);
-    }).toList();
-
-    final filteredProducts = favProducts.where((p) {
-      return matches(p.name) || matches(p.price.toString());
-    }).toList();
-
     final filteredStores = favStores.where((s) {
       return matches(s.name) || matches(s.category);
     }).toList();
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: AppLocalizations.of(context).isArabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         backgroundColor: theme.scaffoldBackgroundColor,
         body: SafeArea(
           child: Column(
             children: [
               _FavoritesHeader(
-                title: 'المفضلة',
-                subtitle: 'كل الأشياء اللي حبيتها… بمكان واحد ❤️',
+                title: AppLocalizations.of(context).tr('favorites'),
+                subtitle: AppLocalizations.of(context).tr('favorites_subtitle'),
                 onBack: () => _safeBack(context),
               ),
 
@@ -106,7 +132,7 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen>
                   vertical: h * 0.014,
                 ),
                 child: _SearchBar(
-                  hintText: 'ابحث في المفضلة...',
+                  hintText: AppLocalizations.of(context).tr('search_favorites'),
                   onChanged: (v) => setState(() => _query = v),
                 ),
               ),
@@ -117,14 +143,14 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen>
                   decoration: BoxDecoration(
                     color: theme.cardColor,
                     borderRadius: BorderRadius.circular(h * 0.020),
-                    border: Border.all(color: cs.outline.withOpacity(0.18)),
+                    border: Border.all(color: cs.outline.withValues(alpha: 0.18)),
                   ),
                   child: TabBar(
                     controller: _tabController,
                     dividerColor: Colors.transparent,
                     indicatorSize: TabBarIndicatorSize.tab,
                     indicator: BoxDecoration(
-                      color: cs.secondary.withOpacity(0.14),
+                      color: cs.secondary.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(h * 0.018),
                     ),
                     labelStyle: theme.textTheme.bodyMedium?.copyWith(
@@ -133,10 +159,10 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen>
                     unselectedLabelStyle: theme.textTheme.bodyMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
-                    tabs: const [
-                      Tab(text: 'العروض'),
-                      Tab(text: 'المنتجات'),
-                      Tab(text: 'المتاجر'),
+                    tabs: [
+                      // Offers + Products tabs hidden until real wishlist
+                      // / offers APIs exist (see TabController length=1).
+                      Tab(text: AppLocalizations.of(context).tr('followed_stores_tab')),
                     ],
                   ),
                 ),
@@ -148,72 +174,41 @@ class _FavoritesScreenState extends ConsumerState<FavoritesScreen>
                 child: TabBarView(
                   controller: _tabController,
                   children: [
-                    // ===== Offers (Dummy حالياً) =====
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: w * 0.06,
-                        vertical: h * 0.010,
-                      ),
-                      child: filteredOffers.isEmpty
-                          ? _EmptyState(
-                              title: _query.trim().isEmpty
-                                  ? 'ما حفظت أي عروض لسا 😌'
-                                  : 'ما لقينا عروض',
-                              subtitle: _query.trim().isEmpty
-                                  ? 'لما تحفظ عرض رح تلاقيه هون فوراً.'
-                                  : 'جرّب كلمة ثانية أو امسح البحث.',
-                              ctaText: 'استكشف العروض',
-                              onCta: () => _goExplore(context),
-                            )
-                          : _OffersGrid(offers: filteredOffers),
-                    ),
-
-                    // ===== Products (Dummy حالياً) =====
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: w * 0.06,
-                        vertical: h * 0.010,
-                      ),
-                      child: filteredProducts.isEmpty
-                          ? _EmptyState(
-                              title: _query.trim().isEmpty
-                                  ? 'ما عندك منتجات محفوظة'
-                                  : 'ما لقينا منتجات',
-                              subtitle: _query.trim().isEmpty
-                                  ? 'احفظ منتجاتك المفضلة عشان ترجع إلها بسرعة.'
-                                  : 'جرّب كلمة ثانية أو امسح البحث.',
-                              ctaText: 'استكشف المنتجات',
-                              onCta: () => _goExplore(context),
-                            )
-                          : _ProductsGrid(products: filteredProducts),
-                    ),
+                    // Stores is the only tab now — see TabController length=1
+                    // comment above. Offers + Products tab content removed
+                    // because both were powered by mock data.
 
                     // ===== Stores (✅ حقيقي) =====
-                    Padding(
+                    // Pull-to-refresh re-hits /stores/me/following so a
+                    // follow/unfollow done elsewhere shows up immediately
+                    // when the user comes back to this tab.
+                    RefreshIndicator(
+                      color: AppColors.teal,
+                      onRefresh: _loadFollowed,
+                      child: Padding(
                       padding: EdgeInsets.symmetric(
                         horizontal: w * 0.06,
                         vertical: h * 0.010,
                       ),
                       child: filteredStores.isEmpty
-                          ? _EmptyState(
-                              title: _query.trim().isEmpty
-                                  ? 'ما عندك متاجر بالمفضلة'
-                                  : 'ما لقينا متاجر',
-                              subtitle: _query.trim().isEmpty
-                                  ? 'اضغط ❤️ على متجر عشان يظهر هون.'
-                                  : 'جرّب كلمة ثانية أو امسح البحث.',
-                              ctaText: 'استكشف المتاجر',
-                              onCta: () => _goExplore(context),
+                          ? ListView(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              children: [
+                                SizedBox(height: h * 0.06),
+                                ShoofhaEmptyState.favorites(),
+                              ],
                             )
                           : ListView.separated(
+                              physics: const AlwaysScrollableScrollPhysics(),
                               itemCount: filteredStores.length,
-                              separatorBuilder: (_, __) =>
+                              separatorBuilder: (_, index) =>
                                   SizedBox(height: h * 0.012),
                               itemBuilder: (context, index) {
                                 final store = filteredStores[index];
                                 return _StoreTile(store: store);
                               },
                             ),
+                      ),
                     ),
                   ],
                 ),
@@ -267,7 +262,7 @@ class _FavoritesHeader extends StatelessWidget {
                 _BackButton(onPressed: onBack),
                 Icon(
                   Icons.favorite_rounded,
-                  color: Colors.white.withOpacity(0.92),
+                  color: Colors.white.withValues(alpha: 0.92),
                   size: h * 0.032,
                 ),
               ],
@@ -285,7 +280,7 @@ class _FavoritesHeader extends StatelessWidget {
             Text(
               subtitle,
               style: theme.textTheme.bodyMedium?.copyWith(
-                color: Colors.white.withOpacity(0.86),
+                color: Colors.white.withValues(alpha: 0.86),
                 height: 1.35,
               ),
             ),
@@ -307,7 +302,7 @@ class _BackButton extends StatelessWidget {
 
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(.15),
+        color: Colors.white.withValues(alpha: .15),
         borderRadius: BorderRadius.circular(h * 0.014),
       ),
       child: IconButton(
@@ -336,10 +331,10 @@ class _SearchBar extends StatelessWidget {
       decoration: BoxDecoration(
         color: theme.cardColor,
         borderRadius: BorderRadius.circular(h * 0.02),
-        border: Border.all(color: cs.outline.withOpacity(0.22)),
+        border: Border.all(color: cs.outline.withValues(alpha: 0.22)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(
+            color: Colors.black.withValues(alpha: 
               theme.brightness == Brightness.light ? 0.03 : 0.18,
             ),
             blurRadius: h * 0.014,
@@ -370,77 +365,7 @@ class _SearchBar extends StatelessWidget {
   }
 }
 
-class _EmptyState extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final String ctaText;
-  final VoidCallback onCta;
 
-  const _EmptyState({
-    required this.title,
-    required this.subtitle,
-    required this.ctaText,
-    required this.onCta,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final h = Responsive.height(context);
-    final w = Responsive.width(context);
-    final theme = Theme.of(context);
-
-    return Center(
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: w * 0.10),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: h * 0.18,
-              height: h * 0.18,
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(
-                  colors: [AppColors.teal, AppColors.purple],
-                  begin: Alignment.topRight,
-                  end: Alignment.bottomLeft,
-                ),
-              ),
-              child: Icon(
-                Icons.favorite_border_rounded,
-                color: Colors.white,
-                size: h * 0.08,
-              ),
-            ),
-            SizedBox(height: h * 0.02),
-            Text(
-              title,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            SizedBox(height: h * 0.008),
-            Text(
-              subtitle,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.textTheme.bodyMedium?.color?.withOpacity(0.7),
-                height: 1.5,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            SizedBox(height: h * 0.022),
-            SizedBox(
-              width: w * 0.62,
-              height: h * 0.055,
-              child: FilledButton(onPressed: onCta, child: Text(ctaText)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
 
 // ======================= Stores (✅ حقيقي) =======================
 
@@ -464,7 +389,7 @@ class _StoreTile extends StatelessWidget {
           color: cs.surface,
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.04),
+              color: Colors.black.withValues(alpha: 0.04),
               blurRadius: 6,
               offset: const Offset(0, 2),
             ),
@@ -501,22 +426,28 @@ class _StoreTile extends StatelessWidget {
                         store.category,
                         style: TextStyle(
                           fontSize: w * 0.032,
-                          color: cs.onSurface.withOpacity(0.7),
+                          color: cs.onSurface.withValues(alpha: 0.7),
                         ),
                       ),
-                      SizedBox(width: w * 0.02),
-                      Icon(
-                        Icons.location_on_outlined,
-                        size: w * 0.04,
-                        color: cs.onSurface.withOpacity(0.7),
-                      ),
-                      Text(
-                        '${store.distanceKm.toStringAsFixed(1)} كم',
-                        style: TextStyle(
-                          fontSize: w * 0.032,
-                          color: cs.onSurface.withOpacity(0.7),
+                      // Only render the distance chip when we actually have a
+                      // meaningful value (> 0 km). Avoids the misleading
+                      // "0.0 كم" placeholder before the user's GPS fix lands
+                      // or when the store has no coordinates on record.
+                      if (store.distanceKm > 0.0) ...[
+                        SizedBox(width: w * 0.02),
+                        Icon(
+                          Icons.location_on_outlined,
+                          size: w * 0.04,
+                          color: cs.onSurface.withValues(alpha: 0.7),
                         ),
-                      ),
+                        Text(
+                          '${store.distanceKm.toStringAsFixed(1)} كم',
+                          style: TextStyle(
+                            fontSize: w * 0.032,
+                            color: cs.onSurface.withValues(alpha: 0.7),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ],
@@ -528,381 +459,3 @@ class _StoreTile extends StatelessWidget {
     );
   }
 }
-
-// ======================= Dummy data (Offers/Products) =======================
-
-class _FavoriteOffer {
-  final String id;
-  final String title;
-  final String storeName;
-  final String badge;
-  final Color color;
-  final String storeId;
-
-  _FavoriteOffer({
-    required this.id,
-    required this.title,
-    required this.storeName,
-    required this.badge,
-    required this.color,
-    required this.storeId,
-  });
-}
-
-class _OffersGrid extends StatelessWidget {
-  final List<_FavoriteOffer> offers;
-
-  const _OffersGrid({required this.offers});
-
-  int _columnsForWidth(double w) {
-    if (w >= 1200) return 4;
-    if (w >= 900) return 3;
-    return 2;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final w = Responsive.width(context);
-    final h = Responsive.height(context);
-
-    final cols = _columnsForWidth(w);
-
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: offers.length,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: cols,
-        mainAxisSpacing: h * 0.014,
-        crossAxisSpacing: w * 0.03,
-        childAspectRatio: 1,
-      ),
-      itemBuilder: (context, index) {
-        final offer = offers[index];
-        return _OfferSquareCard(offer: offer);
-      },
-    );
-  }
-}
-
-class _OfferSquareCard extends StatelessWidget {
-  final _FavoriteOffer offer;
-
-  const _OfferSquareCard({required this.offer});
-
-  @override
-  Widget build(BuildContext context) {
-    final w = Responsive.width(context);
-    final theme = Theme.of(context);
-
-    return InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: () =>
-          context.pushNamed('store', pathParameters: {'id': offer.storeId}),
-      child: Ink(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          gradient: LinearGradient(
-            colors: [
-              offer.color.withOpacity(0.90),
-              offer.color.withOpacity(0.55),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(
-                theme.brightness == Brightness.light ? 0.06 : 0.22,
-              ),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.bottomCenter,
-                      end: Alignment.topCenter,
-                      colors: [
-                        Colors.black.withOpacity(0.62),
-                        Colors.black.withOpacity(0.08),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              Center(
-                child: Container(
-                  padding: EdgeInsets.all(w * 0.020),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.25),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white.withOpacity(0.22)),
-                  ),
-                  child: Icon(
-                    Icons.play_arrow_rounded,
-                    size: w * 0.085,
-                    color: Colors.white.withOpacity(0.95),
-                  ),
-                ),
-              ),
-              Positioned(
-                top: w * 0.025,
-                left: w * 0.025,
-                child: _MiniBadge(text: offer.badge),
-              ),
-              Positioned(
-                right: w * 0.03,
-                left: w * 0.03,
-                bottom: w * 0.03,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      offer.storeName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    SizedBox(height: w * 0.010),
-                    Text(
-                      offer.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: Colors.white.withOpacity(0.90),
-                        height: 1.25,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MiniBadge extends StatelessWidget {
-  final String text;
-
-  const _MiniBadge({required this.text});
-
-  @override
-  Widget build(BuildContext context) {
-    final w = Responsive.width(context);
-
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: w * 0.022, vertical: w * 0.010),
-      decoration: BoxDecoration(
-        color: Colors.black.withOpacity(0.40),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: Colors.white.withOpacity(0.16)),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(
-          color: Colors.white.withOpacity(0.95),
-          fontWeight: FontWeight.w800,
-          fontSize: w * 0.030,
-        ),
-      ),
-    );
-  }
-}
-
-class _FavoriteProduct {
-  final String id;
-  final String name;
-  final double price;
-  final Color color;
-  final String productId;
-
-  _FavoriteProduct({
-    required this.id,
-    required this.name,
-    required this.price,
-    required this.color,
-    required this.productId,
-  });
-}
-
-class _ProductsGrid extends StatelessWidget {
-  final List<_FavoriteProduct> products;
-
-  const _ProductsGrid({required this.products});
-
-  @override
-  Widget build(BuildContext context) {
-    final w = Responsive.width(context);
-    final h = Responsive.height(context);
-
-    int crossAxisCount;
-    if (w >= 1200) {
-      crossAxisCount = 4;
-    } else if (w >= 900) {
-      crossAxisCount = 3;
-    } else {
-      crossAxisCount = 2;
-    }
-
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: products.length,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: crossAxisCount,
-        mainAxisSpacing: h * 0.014,
-        crossAxisSpacing: w * 0.03,
-        childAspectRatio: 0.78,
-      ),
-      itemBuilder: (context, index) {
-        final product = products[index];
-        return _ProductCard(product: product);
-      },
-    );
-  }
-}
-
-class _ProductCard extends StatelessWidget {
-  final _FavoriteProduct product;
-
-  const _ProductCard({required this.product});
-
-  @override
-  Widget build(BuildContext context) {
-    final w = Responsive.width(context);
-    final h = Responsive.height(context);
-    final cs = Theme.of(context).colorScheme;
-
-    return InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: () => context.pushNamed(
-        'product',
-        pathParameters: {'id': product.productId},
-      ),
-      child: Ink(
-        decoration: BoxDecoration(
-          color: cs.surface,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.06),
-              blurRadius: 8,
-              offset: const Offset(0, 3),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              height: h * 0.12,
-              decoration: BoxDecoration(
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(16),
-                ),
-                gradient: LinearGradient(
-                  colors: [
-                    product.color.withOpacity(0.9),
-                    product.color.withOpacity(0.6),
-                  ],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-              ),
-              child: Center(
-                child: Text(
-                  product.name.isNotEmpty ? product.name.characters.first : '?',
-                  style: TextStyle(
-                    fontSize: w * 0.06,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: w * 0.02,
-                vertical: h * 0.006,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    product.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: w * 0.038,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  SizedBox(height: h * 0.004),
-                  Text(
-                    '${product.price.toStringAsFixed(2)} د.أ',
-                    style: TextStyle(
-                      fontSize: w * 0.034,
-                      fontWeight: FontWeight.w800,
-                      color: cs.primary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-final List<_FavoriteOffer> _dummyOffers = [
-  _FavoriteOffer(
-    id: 'off1',
-    title: 'خصم 30% على جميع المشروبات الباردة اليوم فقط 🧊',
-    storeName: 'Coffee Mood',
-    badge: 'عرض مميز',
-    color: const Color(0xFF6A1B9A),
-    storeId: 'coffee-mood',
-  ),
-  _FavoriteOffer(
-    id: 'off2',
-    title: 'اشتراك 3 أشهر بسعر شهرين 💪',
-    storeName: 'FitZone Gym',
-    badge: 'اشتراك',
-    color: const Color(0xFF1B5E20),
-    storeId: 'fit-zone',
-  ),
-];
-
-final List<_FavoriteProduct> _dummyProducts = [
-  _FavoriteProduct(
-    id: 'favp1',
-    name: 'سماعات لاسلكية Pro',
-    price: 49.0,
-    color: const Color(0xFF0D47A1),
-    productId: 'earbuds-pro',
-  ),
-  _FavoriteProduct(
-    id: 'favp2',
-    name: 'باور بانك 20,000mAh',
-    price: 29.0,
-    color: const Color(0xFF1976D2),
-    productId: 'power-bank',
-  ),
-];

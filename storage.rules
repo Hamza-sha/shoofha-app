@@ -1,0 +1,69 @@
+rules_version = '2';
+
+// ══════════════════════════════════════════════════════════════════
+//  Shoofha — Firebase Storage Security Rules
+//  Paths: stores/, products/, reels/, chat/
+// ══════════════════════════════════════════════════════════════════
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // ── Helpers ───────────────────────────────────────────────────
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isImage() {
+      return request.resource.contentType.matches('image/.*');
+    }
+
+    function isVideo() {
+      return request.resource.contentType.matches('video/.*');
+    }
+
+    function underSize(maxMB) {
+      return request.resource.size < maxMB * 1024 * 1024;
+    }
+
+    // ── Store logos / covers ─────────────────────────────────────
+    // Anyone can view; only signed-in users can upload (≤10MB image)
+    match /stores/{storeId}/{allPaths=**} {
+      allow read: if true;
+      allow write: if isSignedIn() && isImage() && underSize(10);
+    }
+
+    // ── Product images ───────────────────────────────────────────
+    match /products/{productId}/{allPaths=**} {
+      allow read: if true;
+      allow write: if isSignedIn() && isImage() && underSize(10);
+    }
+
+    // ── Reels (videos + thumbnails) ──────────────────────────────
+    // Public read; merchant uploads video (≤80MB) or thumb (≤5MB)
+    match /reels/{storeId}/{fileName} {
+      allow read: if true;
+      allow write: if isSignedIn()
+                   && (
+                        (isVideo() && underSize(80)) ||
+                        (isImage() && underSize(5))
+                      );
+    }
+
+    // ── Chat attachments ─────────────────────────────────────────
+    // Only signed-in users can read/write chat files
+    match /chat/{conversationId}/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && underSize(15);
+    }
+
+    // ── User profile avatars ─────────────────────────────────────
+    match /avatars/{userId}/{allPaths=**} {
+      allow read: if true;
+      allow write: if isSignedIn() && isImage() && underSize(5) && request.auth.uid == userId;
+    }
+
+    // ── Default deny ─────────────────────────────────────────────
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

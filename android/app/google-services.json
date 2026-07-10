@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "523392573129",
+    "project_id": "shoofha-d4705",
+    "storage_bucket": "shoofha-d4705.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:523392573129:android:27cf02af64420a6eabf718",
+        "android_client_info": {
+          "package_name": "com.example.shoofha"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "523392573129-1reg1lbeqdnpbakqnqvg617rq1a06stg.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.shoofha",
+            "certificate_hash": "a37d80cc26fec1e3dc99fb4d5a44925774743830"
+          }
+        },
+        {
+          "client_id": "523392573129-979cu5c8vtu2gai3ehtiilllcg40f0v6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.shoofha",
+            "certificate_hash": "1aa9e1bbd05889746064aae4562300e7ab482add"
+          }
+        },
+        {
+          "client_id": "523392573129-uq907i5rgfok31fgk7epda6osd9u6dmq.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDNsRIN2clZCZhRQ1bLQVYczboSjQa-95A"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "523392573129-uq907i5rgfok31fgk7epda6osd9u6dmq.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

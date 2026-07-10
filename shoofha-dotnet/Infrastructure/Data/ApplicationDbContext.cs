@@ -1,0 +1,299 @@
+using Microsoft.EntityFrameworkCore;
+using Shoofha.Domain.Entities;
+
+namespace Shoofha.Infrastructure.Data
+{
+    public class ApplicationDbContext : DbContext
+    {
+        public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
+            : base(options)
+        {
+        }
+
+        public DbSet<User> Users { get; set; } = null!;
+        public DbSet<Store> Stores { get; set; } = null!;
+        public DbSet<StoreFollow> StoreFollows { get; set; } = null!;
+        public DbSet<Product> Products { get; set; } = null!;
+        public DbSet<CartItem> CartItems { get; set; } = null!;
+        public DbSet<Order> Orders { get; set; } = null!;
+        public DbSet<OrderItem> OrderItems { get; set; } = null!;
+        public DbSet<Notification> Notifications { get; set; } = null!;
+        public DbSet<Reel> Reels { get; set; } = null!;
+        public DbSet<ReelLike> ReelLikes { get; set; } = null!;
+        public DbSet<Conversation> Conversations { get; set; } = null!;
+        public DbSet<Message> Messages { get; set; } = null!;
+        public DbSet<Category> Categories { get; set; } = null!;
+        public DbSet<Review> Reviews { get; set; } = null!;
+        public DbSet<LiveStream> LiveStreams { get; set; } = null!;
+        public DbSet<Auction> Auctions { get; set; } = null!;
+        public DbSet<AuctionBid> AuctionBids { get; set; } = null!;
+        public DbSet<AnalyticsEvent> AnalyticsEvents { get; set; } = null!;
+        public DbSet<Coupon> Coupons { get; set; } = null!;
+        public DbSet<Campaign> Campaigns { get; set; } = null!;
+        public DbSet<Referral> Referrals { get; set; } = null!;
+        public DbSet<AffiliateLink> AffiliateLinks { get; set; } = null!;
+        public DbSet<UserStyleDna> UserStyleDnas { get; set; } = null!;
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+
+            // User Configurations
+            modelBuilder.Entity<User>(entity =>
+            {
+                entity.HasIndex(u => u.Phone).IsUnique();
+                entity.HasIndex(u => u.Email).IsUnique();
+            });
+
+            // Store Configurations
+            modelBuilder.Entity<Store>(entity =>
+            {
+                entity.HasIndex(s => s.Slug).IsUnique();
+                entity.HasIndex(s => s.OwnerId).IsUnique();
+                entity.HasIndex(s => s.Category);
+                
+                entity.HasOne(s => s.Owner)
+                    .WithOne(u => u.Store)
+                    .HasForeignKey<Store>(s => s.OwnerId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // StoreFollow Configurations
+            modelBuilder.Entity<StoreFollow>(entity =>
+            {
+                entity.HasIndex(sf => new { sf.UserId, sf.StoreId }).IsUnique();
+                
+                entity.HasOne(sf => sf.Store)
+                    .WithMany(s => s.Followers)
+                    .HasForeignKey(sf => sf.StoreId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // Product Configurations
+            modelBuilder.Entity<Product>(entity =>
+            {
+                entity.HasIndex(p => p.StoreId);
+                entity.HasIndex(p => p.Category);
+                entity.HasIndex(p => new { p.StoreId, p.Category, p.IsActive });
+
+                entity.HasOne(p => p.Store)
+                    .WithMany(s => s.Products)
+                    .HasForeignKey(p => p.StoreId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // CartItem Configurations
+            modelBuilder.Entity<CartItem>(entity =>
+            {
+                entity.HasIndex(ci => new { ci.UserId, ci.ProductId }).IsUnique();
+
+                entity.HasOne(ci => ci.User)
+                    .WithMany(u => u.CartItems)
+                    .HasForeignKey(ci => ci.UserId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(ci => ci.Product)
+                    .WithMany()
+                    .HasForeignKey(ci => ci.ProductId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // Order Configurations
+            modelBuilder.Entity<Order>(entity =>
+            {
+                entity.HasIndex(o => o.UserId);
+                entity.HasIndex(o => new { o.StoreId, o.CreatedAt });
+                entity.HasIndex(o => new { o.UserId, o.CreatedAt });
+
+                entity.HasOne(o => o.User)
+                    .WithMany(u => u.Orders)
+                    .HasForeignKey(o => o.UserId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(o => o.Store)
+                    .WithMany()
+                    .HasForeignKey(o => o.StoreId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            // OrderItem Configurations
+            modelBuilder.Entity<OrderItem>(entity =>
+            {
+                entity.HasOne(oi => oi.Order)
+                    .WithMany(o => o.Items)
+                    .HasForeignKey(oi => oi.OrderId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(oi => oi.Product)
+                    .WithMany()
+                    .HasForeignKey(oi => oi.ProductId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            // Reel Configurations
+            modelBuilder.Entity<Reel>(entity =>
+            {
+                entity.HasIndex(r => r.StoreId);
+                entity.HasIndex(r => new { r.StoreId, r.CreatedAt });
+
+                entity.HasOne(r => r.Store)
+                    .WithMany(s => s.Reels)
+                    .HasForeignKey(r => r.StoreId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // Message & Conversation Configurations
+            modelBuilder.Entity<Conversation>(entity =>
+            {
+                entity.HasIndex(c => new { c.UserId, c.StoreId }).IsUnique();
+            });
+
+            modelBuilder.Entity<Message>(entity =>
+            {
+                entity.HasIndex(m => m.ConversationId);
+                entity.HasIndex(m => new { m.ConversationId, m.CreatedAt });
+                
+                entity.HasOne(m => m.Conversation)
+                    .WithMany(c => c.Messages)
+                    .HasForeignKey(m => m.ConversationId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // Review Configurations
+            modelBuilder.Entity<Review>(entity =>
+            {
+                entity.HasIndex(re => new { re.ProductId, re.CreatedAt });
+                
+                entity.HasOne(re => re.User)
+                    .WithMany()
+                    .HasForeignKey(re => re.UserId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(re => re.Store)
+                    .WithMany()
+                    .HasForeignKey(re => re.StoreId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // LiveStream Configurations
+            modelBuilder.Entity<LiveStream>(entity =>
+            {
+                entity.HasIndex(ls => ls.StoreId);
+                entity.HasIndex(ls => ls.Status);
+
+                entity.HasOne(ls => ls.Store)
+                    .WithMany()
+                    .HasForeignKey(ls => ls.StoreId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // Auction Configurations
+            modelBuilder.Entity<Auction>(entity =>
+            {
+                entity.HasIndex(a => a.LiveStreamId);
+                entity.HasIndex(a => a.ProductId);
+
+                entity.HasOne(a => a.LiveStream)
+                    .WithMany(ls => ls.Auctions)
+                    .HasForeignKey(a => a.LiveStreamId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(a => a.Product)
+                    .WithMany()
+                    .HasForeignKey(a => a.ProductId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(a => a.HighestBidder)
+                    .WithMany()
+                    .HasForeignKey(a => a.HighestBidderId)
+                    .OnDelete(DeleteBehavior.SetNull);
+            });
+
+            // AuctionBid Configurations
+            modelBuilder.Entity<AuctionBid>(entity =>
+            {
+                entity.HasIndex(ab => ab.AuctionId);
+
+                entity.HasOne(ab => ab.Auction)
+                    .WithMany(a => a.Bids)
+                    .HasForeignKey(ab => ab.AuctionId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(ab => ab.User)
+                    .WithMany()
+                    .HasForeignKey(ab => ab.UserId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // AnalyticsEvent Configurations
+            modelBuilder.Entity<AnalyticsEvent>(entity =>
+            {
+                entity.HasIndex(ae => ae.EventType);
+                entity.HasIndex(ae => ae.UserId);
+                entity.HasIndex(ae => ae.StoreId);
+
+                entity.HasOne(ae => ae.User)
+                    .WithMany()
+                    .HasForeignKey(ae => ae.UserId)
+                    .OnDelete(DeleteBehavior.SetNull);
+
+                entity.HasOne(ae => ae.Store)
+                    .WithMany()
+                    .HasForeignKey(ae => ae.StoreId)
+                    .OnDelete(DeleteBehavior.SetNull);
+
+                entity.HasOne(ae => ae.Product)
+                    .WithMany()
+                    .HasForeignKey(ae => ae.ProductId)
+                    .OnDelete(DeleteBehavior.SetNull);
+            });
+
+            // Coupon Configurations
+            modelBuilder.Entity<Coupon>(entity =>
+            {
+                entity.HasIndex(c => c.Code).IsUnique();
+            });
+
+            // Referral Configurations
+            modelBuilder.Entity<Referral>(entity =>
+            {
+                entity.HasOne(r => r.Referrer)
+                    .WithMany()
+                    .HasForeignKey(r => r.ReferrerId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(r => r.Referred)
+                    .WithMany()
+                    .HasForeignKey(r => r.ReferredId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // AffiliateLink Configurations
+            modelBuilder.Entity<AffiliateLink>(entity =>
+            {
+                entity.HasIndex(al => al.Code).IsUnique();
+
+                entity.HasOne(al => al.Influencer)
+                    .WithMany()
+                    .HasForeignKey(al => al.InfluencerId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(al => al.Product)
+                    .WithMany()
+                    .HasForeignKey(al => al.ProductId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // UserStyleDna Configurations
+            modelBuilder.Entity<UserStyleDna>(entity =>
+            {
+                entity.HasIndex(usd => usd.UserId).IsUnique();
+
+                entity.HasOne(usd => usd.User)
+                    .WithMany()
+                    .HasForeignKey(usd => usd.UserId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+        }
+    }
+}

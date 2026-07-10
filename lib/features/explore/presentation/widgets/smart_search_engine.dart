@@ -83,6 +83,55 @@ class SmartSearchEngine {
     'صيانة': ['تصليح', 'repair', 'maintenance'],
     'تنظيف': ['cleaning', 'غسيل'],
     'توصيل': ['delivery', 'شحن'],
+
+    // تعليم وتدريب
+    'تعليم': ['education', 'دورات', 'كتب', 'تدريب', 'أونلاين', 'تعلم'],
+    'دورات': ['courses', 'تعليم', 'تدريب', 'ورش عمل'],
+    'كتب': ['books', 'قراءة', 'مكتبة', 'تعليم'],
+    'لغات': ['languages', 'إنجليزي', 'عربي', 'تعليم'],
+
+    // صحة وطب
+    'صحة': ['health', 'طب', 'عيادة', 'صيدلية', 'دكتور'],
+    'طب': ['صحة', 'medical', 'عيادة', 'مستشفى', 'دكتور'],
+    'صيدلية': ['pharmacy', 'أدوية', 'صحة', 'صيدليات'],
+    'عيادة': ['clinic', 'دكتور', 'طب', 'صحة', 'عيادات'],
+    'تغذية': ['nutrition', 'دايت', 'صحة', 'حمية'],
+
+    // سياحة وسفر
+    'سياحة': ['tourism', 'سفر', 'رحلات', 'فنادق', 'travel'],
+    'سفر': ['travel', 'سياحة', 'رحلات', 'طيران', 'فنادق'],
+    'فنادق': ['hotels', 'سياحة', 'حجز', 'إقامة'],
+    'رحلات': ['trips', 'سياحة', 'سفر', 'جولات'],
+    'طيران': ['flights', 'تذاكر', 'سفر', 'مطار'],
+
+    // سيارات ومركبات
+    'سيارات': ['cars', 'automotive', 'مركبات', 'قطع غيار', 'صيانة سيارات'],
+    'قطع غيار': ['spare parts', 'سيارات', 'صيانة'],
+    'تأمين': ['insurance', 'سيارات', 'تأمين سيارات'],
+
+    // أطفال وأمومة
+    'أطفال': ['kids', 'أمومة', 'ألعاب أطفال', 'ملابس أطفال', 'حضانة'],
+    'أمومة': ['motherhood', 'أطفال', 'حمل', 'رضاعة'],
+    'حضانة': ['nursery', 'أطفال', 'حضانات', 'تعليم أطفال'],
+    'ألعاب': ['toys', 'أطفال', 'games'],
+
+    // عقارات
+    'عقارات': ['real estate', 'شقق', 'فلل', 'أراضي', 'إيجار'],
+    'شقق': ['apartments', 'عقارات', 'إيجار', 'سكن'],
+    'فلل': ['villas', 'عقارات', 'سكن'],
+    'إيجار': ['rent', 'عقارات', 'شقق', 'سكن'],
+
+    // حيوانات أليفة
+    'حيوانات': ['pets', 'حيوانات أليفة', 'قطط', 'كلاب'],
+    'قطط': ['cats', 'حيوانات', 'حيوانات أليفة'],
+    'كلاب': ['dogs', 'حيوانات', 'حيوانات أليفة'],
+    'بيطري': ['vet', 'veterinary', 'حيوانات', 'عيادة بيطرية'],
+
+    // خدمات رقمية
+    'برمجة': ['programming', 'coding', 'تطوير', 'مواقع', 'تطبيقات'],
+    'تصميم جرافيك': ['graphic design', 'تصميم', 'لوجو', 'شعار'],
+    'تسويق رقمي': ['digital marketing', 'سوشيال ميديا', 'إعلانات', 'تسويق'],
+    'استشارات': ['consulting', 'استشاري', 'نصائح'],
   };
 
   /// توسيع كلمة البحث بكل المترادفات
@@ -120,7 +169,7 @@ class SmartSearchEngine {
 
       // 3. إضافة الجمع التلقائي
       if (!token.endsWith('ات') && token.length >= 2) {
-        out.add('${token}ات');
+        out.add('$tokenات');
       }
       if (token.endsWith('ات') && token.length > 3) {
         out.add(token.substring(0, token.length - 2));
@@ -209,6 +258,42 @@ class SmartSearchEngine {
         fontFamily: 'MaterialIcons',
       ); // fitness_center
     }
+    // تعليم
+    if (_matchesAny(q, ['تعليم', 'دورات', 'كتب', 'تدريب', 'لغات'])) {
+      return const IconData(0xee44, fontFamily: 'MaterialIcons'); // school
+    }
+    // صحة
+    if (_matchesAny(q, ['صحة', 'طب', 'صيدلية', 'عيادة', 'دكتور'])) {
+      return const IconData(0xef3f, fontFamily: 'MaterialIcons'); // local_hospital
+    }
+    // سياحة
+    if (_matchesAny(q, ['سياحة', 'سفر', 'فنادق', 'رحلات', 'طيران'])) {
+      return const IconData(0xeaa1, fontFamily: 'MaterialIcons'); // flight
+    }
+    // خدمات
+    if (_matchesAny(q, ['خدمات', 'صيانة', 'تنظيف', 'نقل', 'توصيل'])) {
+      return const IconData(0xe19e, fontFamily: 'MaterialIcons'); // build
+    }
+    // سيارات
+    if (_matchesAny(q, ['سيارات', 'مركبات', 'قطع غيار', 'تأمين'])) {
+      return const IconData(0xe1d7, fontFamily: 'MaterialIcons'); // directions_car
+    }
+    // أطفال
+    if (_matchesAny(q, ['أطفال', 'أمومة', 'حضانة', 'ألعاب'])) {
+      return const IconData(0xe10a, fontFamily: 'MaterialIcons'); // child_care
+    }
+    // عقارات
+    if (_matchesAny(q, ['عقارات', 'شقق', 'فلل', 'إيجار', 'أراضي'])) {
+      return const IconData(0xe060, fontFamily: 'MaterialIcons'); // apartment
+    }
+    // حيوانات
+    if (_matchesAny(q, ['حيوانات', 'قطط', 'كلاب', 'بيطري', 'pets'])) {
+      return const IconData(0xebd8, fontFamily: 'MaterialIcons'); // pets
+    }
+    // خدمات رقمية
+    if (_matchesAny(q, ['برمجة', 'تصميم جرافيك', 'تسويق رقمي', 'رقمية'])) {
+      return const IconData(0xe2af, fontFamily: 'MaterialIcons'); // computer
+    }
 
     return const IconData(0xe8b6, fontFamily: 'MaterialIcons'); // search
   }
@@ -231,5 +316,13 @@ class SmartSearchEngine {
     'مطاعم',
     'ديكور',
     'شنط',
+    'دورات',
+    'صيدلية',
+    'فنادق',
+    'سيارات',
+    'عقارات',
+    'حيوانات',
+    'برمجة',
+    'أطفال',
   ];
 }

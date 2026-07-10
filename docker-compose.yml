@@ -1,0 +1,100 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: shoofha_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: shoofha_user
+      POSTGRES_PASSWORD: shoofha_secure_password_2026
+      POSTGRES_DB: shoofha_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shoofha_user -d shoofha_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: shoofha_redis
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  commerce-api:
+    build:
+      context: ./shoofha-dotnet
+      dockerfile: Dockerfile
+    container_name: shoofha_commerce_api
+    restart: always
+    ports:
+      - "8080:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Host=db;Database=shoofha_db;Username=shoofha_user;Password=shoofha_secure_password_2026
+      - Redis__Url=redis:6379
+      - JWT__SecretKey=super_secret_jwt_key_at_least_32_characters_long_for_shoofha_2_0_prod
+      - JWT__Issuer=Shoofha
+      - JWT__Audience=ShoofhaUsers
+      - AIService__Url=http://ai-service:8000
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  ai-service:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.ai
+    container_name: shoofha_ai_service
+    restart: always
+    ports:
+      - "8001:8000"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://shoofha_user:shoofha_secure_password_2026@db:5432/shoofha_db
+      - REDIS_URL=redis://redis:6379/0
+      - DEBUG=True
+      - ADMIN_EMAIL=admin@shoofha.com
+      - ADMIN_PASSWORD=Admin@123456
+    depends_on:
+      db:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: shoofha_prometheus
+    restart: always
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+    depends_on:
+      - commerce-api
+
+  grafana:
+    image: grafana/grafana-oss:latest
+    container_name: shoofha_grafana
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    depends_on:
+      - prometheus
+
+volumes:
+  postgres_data:
+  redis_data:

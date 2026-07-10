@@ -3,6 +3,23 @@
     <!-- صلاحية الإنترنت للتطبيق (مهم للفيديوهات و أي اتصال API) -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Location — used by Geolocator to compute store distances ("X km away").
+         FINE for GPS, COARSE as fallback (cell-tower/wifi). Both runtime-prompted. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <!-- Camera + storage for image_picker (product photos, profile pictures). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <!-- Legacy storage permissions for Android <13 (READ_MEDIA_* added in API 33). -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
+    <!-- Notifications on Android 13+ require runtime permission (FCM pushes). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:label="shoofha"
         android:name="${applicationName}"

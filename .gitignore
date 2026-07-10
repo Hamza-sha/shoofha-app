@@ -1,3 +1,25 @@
+# Environment files (secrets!)
+.env
+backend/.env
+
+# Firebase service account (NEVER commit!)
+firebase-service-account.json
+*firebase-adminsdk*.json
+
+# Local SQLite databases — may contain real PII / passwords. Never commit.
+backend/shoofha.db
+backend/*.db
+backend/*.db-journal
+backend/*.db-wal
+backend/*.db-shm
+backend/shoofha.db.backup-*
+
+# Android signing keys (keystore = god-key for Play Store updates).
+android/key.properties
+android/app/*.jks
+android/app/*.keystore
+shoofha-release.jks
+
 # Miscellaneous
 *.class
 *.log

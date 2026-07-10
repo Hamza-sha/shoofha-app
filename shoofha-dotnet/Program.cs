@@ -1,0 +1,229 @@
+using System.Text;
+using System.Text.Json;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi.Models;
+using Serilog;
+using StackExchange.Redis;
+using Hangfire;
+using Hangfire.PostgreSql;
+using Hangfire.Dashboard;
+using Hangfire.AspNetCore;
+using Prometheus;
+using Shoofha.Application.Interfaces;
+using Shoofha.Infrastructure.Data;
+using Shoofha.Infrastructure.Services;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// --- Structured Logging (Serilog) ---
+Log.Logger = new LoggerConfiguration()
+    .WriteTo.Console()
+    .CreateLogger();
+
+builder.Host.UseSerilog();
+
+// --- Configuration Variables ---
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection") 
+    ?? "Host=localhost;Database=shoofha_db;Username=shoofha_user;Password=shoofha_secure_password_2026";
+var redisUrl = builder.Configuration["Redis:Url"] ?? "localhost:6379";
+var jwtSecretKey = builder.Configuration["JWT:SecretKey"] ?? "super_secret_jwt_key_at_least_32_characters_long";
+
+// --- Entity Framework Core (PostgreSQL) ---
+builder.Services.AddDbContext<ApplicationDbContext>(options =>
+    options.UseNpgsql(connectionString, b => b.MigrationsAssembly("Shoofha.WebApi")));
+
+// --- Redis Client Registration ---
+builder.Services.AddSingleton<IConnectionMultiplexer>(sp =>
+    ConnectionMultiplexer.Connect(redisUrl));
+
+// --- Service Registration ---
+builder.Services.AddScoped<IRedisCacheService, RedisCacheService>();
+builder.Services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
+builder.Services.AddScoped<IStorageService, CloudflareR2StorageService>();
+builder.Services.AddScoped<INotificationService, FirebaseNotificationService>();
+builder.Services.AddScoped<IPresenceService, PresenceService>();
+builder.Services.AddScoped<IAnalyticsService, AnalyticsService>();
+builder.Services.AddScoped<IRecommendationService, RecommendationService>();
+builder.Services.AddScoped<IAIService, AIService>();
+builder.Services.AddScoped<IFashionDnaService, FashionDnaService>();
+builder.Services.AddHttpClient();
+builder.Services.AddSignalR();
+
+// --- Hangfire Background Jobs Registration ---
+builder.Services.AddHangfire(config => config
+    .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
+    .UseSimpleAssemblyNameTypeSerializer()
+    .UseRecommendedSerializerSettings()
+    .UsePostgreSqlStorage(options => options.UseNpgsqlConnection(connectionString), new PostgreSqlStorageOptions
+    {
+        SchemaName = "hangfire",
+        PrepareSchemaIfNecessary = true
+    }));
+builder.Services.AddHangfireServer();
+
+// --- JWT Authentication & Configuration ---
+builder.Services.AddAuthentication(options =>
+{
+    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+})
+.AddJwtBearer(options =>
+{
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true,
+        ValidateAudience = true,
+        ValidateLifetime = true,
+        ValidateIssuerSigningKey = true,
+        ValidIssuer = builder.Configuration["JWT:Issuer"] ?? "Shoofha",
+        ValidAudience = builder.Configuration["JWT:Audience"] ?? "ShoofhaUsers",
+        IssuerSigningKey = new SymmetricSecurityKey(Encoding.ASCII.GetBytes(jwtSecretKey))
+    };
+});
+
+// --- Rate Limiting ---
+builder.Services.AddRateLimiter(options =>
+{
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: context.User.Identity?.Name ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
+            factory: partition => new FixedWindowRateLimiterOptions
+            {
+                AutoReplenishment = true,
+                PermitLimit = 100,
+                QueueLimit = 0,
+                Window = TimeSpan.FromMinutes(1)
+            }));
+});
+
+// --- Swagger / OpenAPI Configuration ---
+builder.Services.AddControllers()
+    .AddJsonOptions(options =>
+    {
+        options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
+        options.JsonSerializerOptions.DictionaryKeyPolicy = JsonNamingPolicy.SnakeCaseLower;
+    });
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(c =>
+{
+    c.SwaggerDoc("v1", new OpenApiInfo { Title = "Shoofha Web API", Version = "v1" });
+    
+    // Add Bearer token support in Swagger UI
+    c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Description = "JWT Authorization header using the Bearer scheme. Example: \"Authorization: Bearer {token}\"",
+        Name = "Authorization",
+        In = ParameterLocation.Header,
+        Type = SecuritySchemeType.ApiKey,
+        Scheme = "Bearer"
+    });
+
+    c.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        {
+            new OpenApiSecurityScheme
+            {
+                Reference = new OpenApiReference
+                {
+                    Type = ReferenceType.SecurityScheme,
+                    Id = "Bearer"
+                }
+            },
+            Array.Empty<string>()
+        }
+    });
+});
+
+builder.Services.AddHealthChecks()
+    .AddNpgSql(connectionString)
+    .AddRedis(redisUrl);
+
+var app = builder.Build();
+
+// --- Auto-apply migrations at startup ---
+using (var scope = app.Services.CreateScope())
+{
+    var services = scope.ServiceProvider;
+    try
+    {
+        var context = services.GetRequiredService<ApplicationDbContext>();
+        context.Database.EnsureCreated();
+        Log.Information("[OK] Database schema initialized/verified successfully.");
+    }
+    catch (Exception ex)
+    {
+        Log.Error(ex, "An error occurred while migrating the database.");
+    }
+}
+
+// --- Prometheus HTTP Metrics ---
+app.UseHttpMetrics();
+
+// --- Global Exception Handling Middleware ---
+app.UseExceptionHandler(errorApp =>
+{
+    errorApp.Run(async context =>
+    {
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        context.Response.ContentType = "application/json";
+
+        var contextFeature = context.Features.Get<IExceptionHandlerFeature>();
+        if (contextFeature != null)
+        {
+            Log.Error($"Server error occurred: {contextFeature.Error}");
+            
+            var errorResponse = new { detail = "حدث خطأ غير متوقع في الخادم، يرجى المحاولة لاحقاً." };
+            await context.Response.WriteAsync(JsonSerializer.Serialize(errorResponse));
+        }
+    });
+});
+
+// --- Swagger Setup ---
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
+
+app.UseRouting();
+app.UseCors(policy => policy
+    .AllowAnyOrigin()
+    .AllowAnyMethod()
+    .AllowAnyHeader());
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
+
+app.UseHangfireDashboard("/hangfire", new DashboardOptions
+{
+    Authorization = new[] { new HangfireAdminAuthorizationFilter() }
+});
+
+app.MapControllers();
+app.MapHub<Shoofha.WebApi.Hubs.ChatHub>("/hubs/chat");
+app.MapHub<Shoofha.WebApi.Hubs.LiveShoppingHub>("/hubs/liveshopping");
+app.MapMetrics();
+app.MapHealthChecks("/health");
+
+app.Run();
+
+public class HangfireAdminAuthorizationFilter : Hangfire.Dashboard.IDashboardAuthorizationFilter
+{
+    public bool Authorize(Hangfire.Dashboard.DashboardContext context)
+    {
+        var httpContext = context.GetHttpContext();
+        var userRole = httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+        return httpContext.Request.Host.Host == "localhost" || userRole == "admin";
+    }
+}
+

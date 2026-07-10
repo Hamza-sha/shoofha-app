@@ -1,7 +1,14 @@
+import 'package:shoofha/core/utils/time_format.dart';
+
 class Conversation {
   final String id;
   final String storeId;
   final String storeName;
+  // Filled in for chats created from the customer side. The merchant's
+  // chat header / inbox displays this instead of the store name so the
+  // merchant can tell who's writing to them.
+  final String customerId;
+  final String customerName;
   final String lastMessage;
   final DateTime lastTimestamp;
   final int unreadCount;
@@ -10,129 +17,114 @@ class Conversation {
     required this.id,
     required this.storeId,
     required this.storeName,
+    this.customerId = '',
+    this.customerName = '',
     required this.lastMessage,
     required this.lastTimestamp,
     required this.unreadCount,
   });
+
+  /// Parse from backend API response.
+  /// Backend fields: id, user_id, store_id, last_message, last_message_at, unread_count
+  factory Conversation.fromApi(Map<String, dynamic> json) {
+    return Conversation(
+      id: json['id']?.toString() ?? '',
+      storeId: json['store_id']?.toString() ?? '',
+      storeName: json['store_name']?.toString() ?? json['store_id']?.toString() ?? '',
+      lastMessage: json['last_message']?.toString() ?? '',
+      // Use parseBackendTime so naive UTC timestamps (SQLite serializer
+      // strips the +00:00 marker) get re-interpreted as UTC and localized,
+      // instead of treated as local time and showing a constant offset off.
+      lastTimestamp: parseBackendTimeOrNow(
+        json['last_message_at']?.toString(),
+      ),
+      unreadCount: json['unread_count'] as int? ?? 0,
+    );
+  }
+
+  factory Conversation.fromFirestore(String id, Map<String, dynamic> json) {
+    return Conversation(
+      id: id,
+      storeId: json['storeId']?.toString() ?? '',
+      storeName: json['storeName']?.toString() ?? '',
+      customerId: json['customerId']?.toString() ?? '',
+      customerName: json['customerName']?.toString() ?? '',
+      lastMessage: json['lastMessage']?.toString() ?? '',
+      lastTimestamp: json['lastTimestamp'] != null
+          ? (json['lastTimestamp'] as dynamic).toDate()
+          : DateTime.now(),
+      unreadCount: json['unreadCount'] as int? ?? 0,
+    );
+  }
+
+  /// Helper to get a human-readable time label in Arabic.
+  String get timeLabel {
+    final diff = DateTime.now().difference(lastTimestamp);
+    if (diff.inMinutes < 1) return 'الآن';
+    if (diff.inMinutes < 60) return 'منذ ${diff.inMinutes} د';
+    if (diff.inHours < 24) return 'منذ ${diff.inHours} س';
+    if (diff.inDays == 1) return 'أمس';
+    if (diff.inDays < 7) return 'منذ ${diff.inDays} أيام';
+    return '${lastTimestamp.day}/${lastTimestamp.month}';
+  }
 }
 
 class ChatMessage {
   final String id;
   final String conversationId;
   final String senderId;
-  final String senderName;
   final String text;
   final DateTime sentAt;
   final bool isMe;
+  final bool isRead;
 
   ChatMessage({
     required this.id,
     required this.conversationId,
     required this.senderId,
-    required this.senderName,
     required this.text,
     required this.sentAt,
     required this.isMe,
+    this.isRead = false,
   });
+
+  /// Parse from backend API response.
+  /// Backend fields: id, conversation_id, sender_id, content, is_read, created_at
+  factory ChatMessage.fromApi(Map<String, dynamic> json, String currentUserId) {
+    final senderId = json['sender_id']?.toString() ?? '';
+    return ChatMessage(
+      id: json['id']?.toString() ?? '',
+      conversationId: json['conversation_id']?.toString() ?? '',
+      senderId: senderId,
+      text: json['content']?.toString() ?? '',
+      sentAt: parseBackendTimeOrNow(json['created_at']?.toString()),
+      isMe: senderId == currentUserId,
+      isRead: json['is_read'] as bool? ?? false,
+    );
+  }
+
+  factory ChatMessage.fromFirestore(String id, Map<String, dynamic> json, String currentUserId) {
+    final senderId = json['senderId']?.toString() ?? '';
+    return ChatMessage(
+      id: id,
+      conversationId: json['conversationId']?.toString() ?? '',
+      senderId: senderId,
+      text: json['text']?.toString() ?? '',
+      sentAt: json['sentAt'] != null
+          ? (json['sentAt'] as dynamic).toDate()
+          : DateTime.now(),
+      isMe: senderId == currentUserId,
+      isRead: json['isRead'] as bool? ?? false,
+    );
+  }
+
+  /// Helper to get a human-readable time label in Arabic.
+  String get timeLabel {
+    final diff = DateTime.now().difference(sentAt);
+    if (diff.inMinutes < 1) return 'الآن';
+    if (diff.inMinutes < 60) return 'منذ ${diff.inMinutes} د';
+    if (diff.inHours < 24) return 'منذ ${diff.inHours} س';
+    if (diff.inDays == 1) return 'أمس';
+    return '${sentAt.hour}:${sentAt.minute.toString().padLeft(2, '0')}';
+  }
 }
-
-/// بيانات تجريبية للمحادثات
-final List<Conversation> kDummyConversations = [
-  Conversation(
-    id: 'conv-coffee-mood',
-    storeId: 'coffee-mood',
-    storeName: 'Coffee Mood',
-    lastMessage: 'أهلاً! العرض لليوم كامل 🔥',
-    lastTimestamp: DateTime.now().subtract(const Duration(minutes: 5)),
-    unreadCount: 2,
-  ),
-  Conversation(
-    id: 'conv-fit-zone',
-    storeId: 'fit-zone',
-    storeName: 'FitZone Gym',
-    lastMessage: 'أكيد، بنقدر نحجزلك من بكرا.',
-    lastTimestamp: DateTime.now().subtract(const Duration(hours: 3)),
-    unreadCount: 0,
-  ),
-  Conversation(
-    id: 'conv-tech-corner',
-    storeId: 'tech-corner',
-    storeName: 'Tech Corner',
-    lastMessage: 'الشحن بياخد من 2-3 أيام عمل.',
-    lastTimestamp: DateTime.now().subtract(const Duration(days: 1)),
-    unreadCount: 0,
-  ),
-];
-
-/// بيانات تجريبية لرسائل كل محادثة
-final Map<String, List<ChatMessage>> kDummyMessagesByConversation = {
-  'conv-coffee-mood': [
-    ChatMessage(
-      id: 'm1',
-      conversationId: 'conv-coffee-mood',
-      senderId: 'me',
-      senderName: 'أنت',
-      text: 'مرحبا، العرض 30% على كل المشروبات؟',
-      sentAt: DateTime.now().subtract(const Duration(minutes: 12)),
-      isMe: true,
-    ),
-    ChatMessage(
-      id: 'm2',
-      conversationId: 'conv-coffee-mood',
-      senderId: 'store',
-      senderName: 'Coffee Mood',
-      text: 'أهلاً فيك! نعم العرض على كل المشروبات الباردة. 🧊',
-      sentAt: DateTime.now().subtract(const Duration(minutes: 9)),
-      isMe: false,
-    ),
-    ChatMessage(
-      id: 'm3',
-      conversationId: 'conv-coffee-mood',
-      senderId: 'store',
-      senderName: 'Coffee Mood',
-      text: 'والعرض ساري لليوم كامل.',
-      sentAt: DateTime.now().subtract(const Duration(minutes: 5)),
-      isMe: false,
-    ),
-  ],
-  'conv-fit-zone': [
-    ChatMessage(
-      id: 'm4',
-      conversationId: 'conv-fit-zone',
-      senderId: 'me',
-      senderName: 'أنت',
-      text: 'هل في عرض على الاشتراك 3 أشهر؟',
-      sentAt: DateTime.now().subtract(const Duration(hours: 5)),
-      isMe: true,
-    ),
-    ChatMessage(
-      id: 'm5',
-      conversationId: 'conv-fit-zone',
-      senderId: 'store',
-      senderName: 'FitZone Gym',
-      text: 'نعم في خصم 20%.',
-      sentAt: DateTime.now().subtract(const Duration(hours: 3)),
-      isMe: false,
-    ),
-  ],
-  'conv-tech-corner': [
-    ChatMessage(
-      id: 'm6',
-      conversationId: 'conv-tech-corner',
-      senderId: 'me',
-      senderName: 'أنت',
-      text: 'كم يوم الشحن لو طلبت السماعات؟',
-      sentAt: DateTime.now().subtract(const Duration(days: 2)),
-      isMe: true,
-    ),
-    ChatMessage(
-      id: 'm7',
-      conversationId: 'conv-tech-corner',
-      senderId: 'store',
-      senderName: 'Tech Corner',
-      text: 'الشحن بياخد من 2-3 أيام عمل.',
-      sentAt: DateTime.now().subtract(const Duration(days: 1)),
-      isMe: false,
-    ),
-  ],
-};

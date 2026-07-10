@@ -1,0 +1,54 @@
+rules_version = '2';
+
+// ══════════════════════════════════════════════════════════════════
+//  Shoofha — Firestore Security Rules
+//  Collections: users, conversations, messages
+// ══════════════════════════════════════════════════════════════════
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // ── User profiles (synced from backend) ──────────────────────
+    match /users/{userId} {
+      allow read:  if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // ── Chats between customer and merchant ──────────────────────
+    // The Flutter client uses `chats` (firebase_chat_service.dart). Keeping
+    // `conversations` too for any older builds still in the wild.
+    //
+    // TODO(security): tighten to participant-only access once the chat data
+    // model uses Firebase Auth UIDs in `participants` (currently it stores
+    // backend UUIDs which don't match request.auth.uid).
+    match /chats/{chatId} {
+      // Temporarily allowing read/write if signed in as participants are backend UUIDs
+      allow read, write: if isSignedIn();
+
+      match /messages/{msgId} {
+        allow read, write: if isSignedIn();
+      }
+    }
+
+    match /conversations/{convId} {
+      allow read, write: if isSignedIn();
+
+      match /messages/{msgId} {
+        allow read, write: if isSignedIn();
+      }
+    }
+
+    // ── Notifications ────────────────────────────────────────────
+    match /notifications/{notifId} {
+      allow read, write: if isSignedIn();
+    }
+
+    // ── Default deny ─────────────────────────────────────────────
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

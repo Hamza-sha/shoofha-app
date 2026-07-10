@@ -43,8 +43,8 @@ class AuthTextField extends StatelessWidget {
 
     // ✅ Background مناسب Light/Dark
     final fill = theme.brightness == Brightness.light
-        ? cs.surfaceContainerHighest.withOpacity(0.55)
-        : cs.surfaceContainerHighest.withOpacity(0.20);
+        ? cs.surfaceContainerHighest.withValues(alpha: 0.55)
+        : cs.surfaceContainerHighest.withValues(alpha: 0.20);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -71,14 +71,14 @@ class AuthTextField extends StatelessWidget {
             errorText: errorText,
             filled: true,
             fillColor: fill,
-            prefixIcon: Icon(prefixIcon, color: cs.onSurface.withOpacity(0.75)),
+            prefixIcon: Icon(prefixIcon, color: cs.onSurface.withValues(alpha: 0.75)),
             suffixIcon: onToggleObscure == null
                 ? null
                 : IconButton(
                     onPressed: onToggleObscure,
                     icon: Icon(
                       obscure ? Icons.visibility_off : Icons.visibility,
-                      color: cs.onSurface.withOpacity(0.70),
+                      color: cs.onSurface.withValues(alpha: 0.70),
                     ),
                   ),
             contentPadding: EdgeInsets.symmetric(
@@ -87,11 +87,11 @@ class AuthTextField extends StatelessWidget {
             ),
             border: OutlineInputBorder(
               borderRadius: borderRadius,
-              borderSide: BorderSide(color: cs.outline.withOpacity(0.18)),
+              borderSide: BorderSide(color: cs.outline.withValues(alpha: 0.18)),
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: borderRadius,
-              borderSide: BorderSide(color: cs.outline.withOpacity(0.18)),
+              borderSide: BorderSide(color: cs.outline.withValues(alpha: 0.18)),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: borderRadius,

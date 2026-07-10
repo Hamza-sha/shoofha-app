@@ -1,0 +1,11 @@
+# ===== Android Release Signing Config =====
+# Copy this file to `android/key.properties` and fill in real values.
+# `key.properties` is gitignored — NEVER commit it.
+#
+# If this file is missing, release builds fall back to the debug keystore
+# (so `flutter run --release` still works on a fresh clone).
+
+storePassword=YOUR_KEYSTORE_PASSWORD
+keyPassword=YOUR_KEY_PASSWORD
+keyAlias=shoofha
+storeFile=C:/Users/USER/shoofha-release.jks

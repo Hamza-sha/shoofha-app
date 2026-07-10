@@ -1,9 +1,9 @@
-// ignore_for_file: deprecated_member_use
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shoofha/app/theme/app_theme.dart';
+import 'package:shoofha/core/theme/app_colors.dart';
+import 'package:shoofha/core/localization/app_localizations.dart';
 import 'package:shoofha/features/auth/application/auth_notifier.dart';
 
 class WelcomeScreen extends StatefulWidget {
@@ -100,7 +100,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   Widget _stag(AnimationController c, int i, int t, {required Widget child}) =>
       AnimatedBuilder(
         animation: c,
-        builder: (_, __) => SlideTransition(
+        builder: (_, _) => SlideTransition(
           position: _ss(c, i, t),
           child: FadeTransition(opacity: _so(c, i, t), child: child),
         ),
@@ -115,10 +115,10 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     final w = size.width;
     final h = size.height;
     final features = [
-      (Icons.storefront_outlined, 'اكتشف متاجر محلية ومنتجات مميزة'),
-      (Icons.play_circle_outline_rounded, 'تصفّح عروض بستايل الريلز'),
-      (Icons.favorite_border_rounded, 'احفظ اللي عجبك وتابع المتاجر'),
-      (Icons.notifications_none_rounded, 'توصلك عروض تناسب اهتماماتك'),
+      (Icons.storefront_outlined, AppLocalizations.of(context).tr('welcome_feature_1')),
+      (Icons.play_circle_outline_rounded, AppLocalizations.of(context).tr('welcome_feature_2')),
+      (Icons.favorite_border_rounded, AppLocalizations.of(context).tr('welcome_feature_3')),
+      (Icons.notifications_none_rounded, AppLocalizations.of(context).tr('welcome_feature_4')),
     ];
     return Scaffold(
       body: Stack(
@@ -126,7 +126,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
           Positioned.fill(
             child: AnimatedBuilder(
               animation: _bgController,
-              builder: (_, __) => CustomPaint(
+              builder: (_, _) => CustomPaint(
                 painter: _WBg(
                   progress: _bgController.value,
                   brightness: theme.brightness,
@@ -155,14 +155,14 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                               color: isLight ? Colors.white : cs.surface,
                               boxShadow: [
                                 BoxShadow(
-                                  color: AppColors.navy.withOpacity(
+                                  color: AppColors.navy.withValues(alpha: 
                                     isLight ? 0.14 : 0.5,
                                   ),
                                   blurRadius: h * 0.05,
                                   offset: Offset(0, h * 0.015),
                                 ),
                                 BoxShadow(
-                                  color: AppColors.teal.withOpacity(0.1),
+                                  color: AppColors.teal.withValues(alpha: 0.1),
                                   blurRadius: h * 0.07,
                                   spreadRadius: h * 0.005,
                                 ),
@@ -194,7 +194,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                     0,
                     5,
                     child: Text(
-                      'مرحباً بك في شوفها',
+                      AppLocalizations.of(context).tr('welcome_title'),
                       style: theme.textTheme.headlineSmall?.copyWith(
                         fontWeight: FontWeight.w900,
                         letterSpacing: -0.5,
@@ -208,9 +208,9 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                     0,
                     5,
                     child: Text(
-                      'سوقك المفتوح بتجربة ريلز',
+                      AppLocalizations.of(context).tr('welcome_subtitle'),
                       style: theme.textTheme.bodyMedium?.copyWith(
-                        color: cs.onSurface.withOpacity(0.5),
+                        color: cs.onSurface.withValues(alpha: 0.5),
                       ),
                       textAlign: TextAlign.center,
                     ),
@@ -230,7 +230,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                               width: h * 0.048,
                               height: h * 0.048,
                               decoration: BoxDecoration(
-                                color: AppColors.teal.withOpacity(
+                                color: AppColors.teal.withValues(alpha: 
                                   isLight ? 0.08 : 0.12,
                                 ),
                                 borderRadius: BorderRadius.circular(h * 0.014),
@@ -246,7 +246,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                               child: Text(
                                 features[i].$2,
                                 style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: cs.onSurface.withOpacity(0.7),
+                                  color: cs.onSurface.withValues(alpha: 0.7),
                                   fontWeight: FontWeight.w500,
                                   height: 1.4,
                                 ),
@@ -263,8 +263,8 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                     0,
                     3,
                     child: _PBtn(
-                      label: 'تسجيل الدخول',
-                      onTap: () => context.go('/login'),
+                      label: AppLocalizations.of(context).tr('login'),
+                      onTap: () => context.push('/login'),
                     ),
                   ),
                   SizedBox(height: h * 0.012),
@@ -273,8 +273,8 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                     1,
                     3,
                     child: _OBtn(
-                      label: 'إنشاء حساب جديد',
-                      onTap: () => context.go('/signup'),
+                      label: AppLocalizations.of(context).tr('signup_title'),
+                      onTap: () => context.push('/signup'),
                     ),
                   ),
                   SizedBox(height: h * 0.01),
@@ -289,7 +289,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                           if (context.mounted) context.go('/app');
                         },
                         child: Text(
-                          'تصفح كزائر',
+                          AppLocalizations.of(context).tr('welcome_guest'),
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: AppColors.teal,
                             fontWeight: FontWeight.w700,
@@ -298,7 +298,25 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                       ),
                     ),
                   ),
-                  SizedBox(height: h * 0.03),
+                  SizedBox(height: h * 0.01),
+                  _stag(
+                    _buttonsController,
+                    2,
+                    3,
+                    child: Center(
+                      child: GestureDetector(
+                        onLongPress: () => context.go('/admin-login'),
+                        child: Text(
+                          'v1.0.0',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: cs.onSurface.withValues(alpha: 0.15),
+                            fontSize: h * 0.012,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  SizedBox(height: h * 0.02),
                 ],
               ),
             ),
@@ -362,7 +380,7 @@ class _PBtnState extends State<_PBtn> with SingleTickerProviderStateMixin {
             ),
             boxShadow: [
               BoxShadow(
-                color: AppColors.navy.withOpacity(0.3),
+                color: AppColors.navy.withValues(alpha: 0.3),
                 blurRadius: h * 0.025,
                 offset: Offset(0, h * 0.01),
               ),
@@ -370,7 +388,7 @@ class _PBtnState extends State<_PBtn> with SingleTickerProviderStateMixin {
           ),
           child: AnimatedBuilder(
             animation: _sh,
-            builder: (_, __) {
+            builder: (_, _) {
               final sx = -1.0 + (_sh.value * 3.0);
               return ShaderMask(
                 shaderCallback: (b) => LinearGradient(
@@ -378,7 +396,7 @@ class _PBtnState extends State<_PBtn> with SingleTickerProviderStateMixin {
                   end: Alignment(sx + 1, 0),
                   colors: [
                     Colors.white,
-                    Colors.white.withOpacity(0.6),
+                    Colors.white.withValues(alpha: 0.6),
                     Colors.white,
                   ],
                   stops: const [0.0, 0.5, 1.0],
@@ -434,7 +452,7 @@ class _OBtnState extends State<_OBtn> {
           height: h * 0.065,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(h * 0.018),
-            border: Border.all(color: cs.outline.withOpacity(0.2)),
+            border: Border.all(color: cs.outline.withValues(alpha: 0.2)),
           ),
           child: Center(
             child: Text(
@@ -472,8 +490,8 @@ class _WBg extends CustomPainter {
         ..shader =
             RadialGradient(
               colors: [
-                AppColors.navy.withOpacity(isLight ? 0.06 : 0.12),
-                AppColors.purple.withOpacity(isLight ? 0.02 : 0.04),
+                AppColors.navy.withValues(alpha: isLight ? 0.06 : 0.12),
+                AppColors.purple.withValues(alpha: isLight ? 0.02 : 0.04),
                 Colors.transparent,
               ],
               stops: const [0.0, 0.5, 1.0],
@@ -490,7 +508,7 @@ class _WBg extends CustomPainter {
         ..shader =
             RadialGradient(
               colors: [
-                AppColors.teal.withOpacity(isLight ? 0.05 : 0.08),
+                AppColors.teal.withValues(alpha: isLight ? 0.05 : 0.08),
                 Colors.transparent,
               ],
             ).createShader(
@@ -498,14 +516,15 @@ class _WBg extends CustomPainter {
             ),
     );
     final dp = Paint()
-      ..color = AppColors.teal.withOpacity(isLight ? 0.05 : 0.04);
+      ..color = AppColors.teal.withValues(alpha: isLight ? 0.05 : 0.04);
     final rng = Random(42);
-    for (int i = 0; i < 7; i++)
+    for (int i = 0; i < 7; i++) {
       canvas.drawCircle(
         Offset(rng.nextDouble() * w, rng.nextDouble() * h),
         w * (0.003 + rng.nextDouble() * 0.007),
         dp,
       );
+    }
   }
 
   @override

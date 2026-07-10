@@ -1,16 +1,20 @@
-// ignore_for_file: deprecated_member_use
-
 import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/legacy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shoofha/core/theme/app_colors.dart';
+import 'package:go_router/go_router.dart';
+import 'package:shoofha/core/widgets/glass_bottom_sheet.dart';
+import 'package:shoofha/core/widgets/shoofha_refresh.dart';
 import 'package:shoofha/features/feed/application/feed_controller.dart';
 import 'package:shoofha/features/explore/presentation/widgets/smart_search_engine.dart';
+import 'package:shoofha/core/api/store_api.dart';
+import 'package:shoofha/core/api/reel_api.dart';
+import 'package:shoofha/core/services/location_service.dart';
+import 'package:shoofha/core/localization/app_localizations.dart';
 
 enum ExploreFilter { all, near, topRated, newest, recommended }
 
@@ -71,6 +75,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
   final _searchFocus = FocusNode();
   ExploreFilter _filter = ExploreFilter.all;
   bool _showPanel = false;
+  bool _showAllCategories = false;
   Timer? _debounce;
   String _query = '';
   List<String> _tokens = const [];
@@ -86,42 +91,49 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
   late final Animation<Offset> _contentSlide;
 
   static const _collections = [
-    _CollectionItem('موضة وأزياء', Icons.checkroom_outlined),
-    _CollectionItem('مطاعم وكافيهات', Icons.restaurant_menu),
-    _CollectionItem('إلكترونيات', Icons.devices_other),
-    _CollectionItem('جمال وعناية', Icons.brush_outlined),
-    _CollectionItem('أثاث ومفروشات', Icons.chair_outlined),
-    _CollectionItem('هدايا', Icons.card_giftcard_outlined),
+    _CollectionItem('موضة وأزياء', Icons.checkroom_outlined, 'fashion',
+        Color(0xFF880E4F), ['رجالي', 'نسائي', 'أطفال', 'أحذية', 'إكسسوارات']),
+    _CollectionItem('طعام ومشروبات', Icons.restaurant_menu, 'food',
+        Color(0xFFBF360C), ['مطاعم', 'كافيهات', 'حلويات', 'توصيل']),
+    _CollectionItem('إلكترونيات', Icons.devices_other, 'tech',
+        AppColors.navy, ['موبايلات', 'لابتوبات', 'إكسسوارات', 'ألعاب']),
+    _CollectionItem('جمال وعناية', Icons.brush_outlined, 'beauty',
+        AppColors.purple, ['مكياج', 'عطور', 'شعر', 'بشرة']),
+    _CollectionItem('أثاث ومفروشات', Icons.chair_outlined, 'furniture',
+        Color(0xFF5D4037), ['كنب', 'طاولات', 'إضاءة', 'ديكور']),
+    _CollectionItem('هدايا ومناسبات', Icons.card_giftcard_outlined, 'gifts',
+        Color(0xFF3D155F), ['أعراس', 'أعياد ميلاد', 'مناسبات', 'تغليف']),
+    _CollectionItem('تعليم وتدريب', Icons.school_outlined, 'education',
+        Color(0xFF1565C0), ['دورات', 'كتب', 'تعليم أونلاين', 'لغات', 'تدريب مهني']),
+    _CollectionItem('صحة وطب', Icons.local_hospital_outlined, 'health',
+        Color(0xFFC62828), ['عيادات', 'صيدليات', 'مستلزمات طبية', 'رعاية منزلية', 'تغذية']),
+    _CollectionItem('سياحة وسفر', Icons.flight_outlined, 'tourism',
+        Color(0xFF00838F), ['فنادق', 'رحلات', 'تذاكر طيران', 'سيارات', 'جولات سياحية']),
+    _CollectionItem('خدمات', Icons.build_outlined, 'services',
+        Color(0xFF4E342E), ['صيانة', 'تنظيف', 'نقل', 'توصيل', 'تصميم']),
+    _CollectionItem('رياضة ولياقة', Icons.fitness_center_outlined, 'sports',
+        Color(0xFF2E7D32), ['أندية', 'معدات رياضية', 'ملابس رياضية', 'مكملات', 'يوغا']),
+    _CollectionItem('سيارات ومركبات', Icons.directions_car_outlined, 'automotive',
+        Color(0xFF37474F), ['قطع غيار', 'صيانة', 'إكسسوارات سيارات', 'تأمين', 'غسيل']),
+    _CollectionItem('أطفال وأمومة', Icons.child_care_outlined, 'kids',
+        Color(0xFFAD1457), ['ألعاب', 'ملابس أطفال', 'مستلزمات أطفال', 'حضانات', 'تعليم أطفال']),
+    _CollectionItem('عقارات', Icons.apartment_outlined, 'realestate',
+        Color(0xFF455A64), ['شقق', 'فلل', 'أراضي', 'إيجار', 'استثمار']),
+    _CollectionItem('حيوانات أليفة', Icons.pets_outlined, 'pets',
+        Color(0xFF6A1B9A), ['طعام حيوانات', 'إكسسوارات', 'بيطري', 'تبني', 'تدريب']),
+    _CollectionItem('خدمات رقمية', Icons.computer_outlined, 'digital',
+        Color(0xFF0277BD), ['برمجة', 'تصميم جرافيك', 'تسويق رقمي', 'استشارات', 'محتوى']),
+    _CollectionItem('كتب وقرطاسية', Icons.menu_book_outlined, 'books',
+        Color(0xFF2E7D32), ['روايات وقصص', 'كتب تعليمية', 'مستلزمات مكتبية', 'قرطاسية مدرسية', 'دفاتر وتخطيط']),
+    _CollectionItem('صناعة يدوية وحرف', Icons.gesture_outlined, 'handmade',
+        Color(0xFFE65100), ['كروشيه وحياكة', 'أعمال خشبية', 'خزف وفخار', 'مجوهرات يدوية', 'لوحات وفنون']),
+    _CollectionItem('أجهزة منزلية', Icons.kitchen_outlined, 'appliances',
+        Color(0xFF558B2F), ['أجهزة مطبخ', 'مكنسة كهربائية', 'مكيفات', 'غسالات', 'أجهزة ذكية']),
+    _CollectionItem('سوبرماركت وبقالة', Icons.local_grocery_store_outlined, 'grocery',
+        Color(0xFF00695C), ['فواكه وخضار', 'ألبان وأجبان', 'سناكس وحلويات', 'مشروبات', 'معلبات']),
   ];
-  static const _stores = [
-    _StoreItem('Coffee Mood', 'كافيه قهوة', 1.2, 4.7),
-    _StoreItem('FitZone Gym', 'نادي رياضي', 3.5, 4.5),
-    _StoreItem('Tech Corner', 'إلكترونيات', 5.4, 4.3),
-    _StoreItem('Rose Home', 'أثاث ديكور', 2.1, 4.8),
-    _StoreItem('Beauty House', 'عطور مكياج', 2.9, 4.6),
-    _StoreItem('Perfume Lab', 'عطور', 4.1, 4.4),
-    _StoreItem('Pizza House', 'مطعم بيتزا', 1.0, 4.2),
-    _StoreItem('Furniture Plus', 'أثاث مفروشات', 3.2, 4.9),
-    _StoreItem('Shoe Palace', 'أحذية', 1.8, 4.3),
-    _StoreItem('Style Hub', 'ملابس موضة', 2.5, 4.7),
-    _StoreItem('Sweet Touch', 'حلويات', 1.5, 4.8),
-    _StoreItem('Burger Hub', 'مطعم برجر', 0.8, 4.1),
-    _StoreItem('Gift World', 'هدايا', 3.0, 4.5),
-  ];
-  static const _reels = [
-    _ReelItem('Coffee Mood', 'خصم على المشروبات الباردة', AppColors.navy),
-    _ReelItem('FitZone', 'اشتراك + شهر مجاناً', AppColors.purple),
-    _ReelItem('Tech Corner', 'عروض سماعات وباور بانك', AppColors.teal),
-    _ReelItem('Rose Home', 'كنب وديكورات جديدة', Color(0xFFB23A48)),
-    _ReelItem('Gifts Box', 'هدايا لكل مناسبة', Color(0xFF3D155F)),
-    _ReelItem('Burger Hub', 'برجر مع عرض مميز', Color(0xFFBF360C)),
-    _ReelItem('Perfume Lab', 'عطور الشتاء بخصم', Color(0xFF7B1FA2)),
-    _ReelItem('Pizza House', 'عرض العائلة', Color(0xFFD32F2F)),
-    _ReelItem('Furniture+', 'كنب تركي وصوفا عصرية', Color(0xFF5D4037)),
-    _ReelItem('Shoe Palace', 'أحذية رياضية', Color(0xFF1565C0)),
-    _ReelItem('Style Hub', 'فساتين سهرة', Color(0xFF880E4F)),
-    _ReelItem('Sweet Touch', 'حلويات وكيك', Color(0xFFE65100)),
-  ];
+  List<_StoreItem> _loadedStores = [];
+  List<_ReelItem> _loadedReels = [];
 
   @override
   void initState() {
@@ -132,8 +144,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
     });
     _searchCtrl.addListener(() {
       if (!mounted) return;
-      if (_searchFocus.hasFocus && !_showPanel)
+      if (_searchFocus.hasFocus && !_showPanel) {
         setState(() => _showPanel = true);
+      }
       _scheduleRecompute();
     });
 
@@ -181,6 +194,63 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
         );
 
     _startEntrance();
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    try {
+      final position = await LocationService.getCurrentPosition();
+      
+      final storesResult = await StoreApi.listStores(
+        perPage: 15,
+        lat: position?.latitude,
+        lng: position?.longitude,
+      );
+      final reelsResult = await ReelApi.listReels(perPage: 12);
+
+      if (!mounted) return;
+      setState(() {
+        _loadedStores = (storesResult['stores'] as List? ?? []).map((s) {
+          final storeLat = (s['latitude'] as num?)?.toDouble();
+          final storeLng = (s['longitude'] as num?)?.toDouble();
+          final backendDistance = (s['distance_km'] as num?)?.toDouble() ?? 0.0;
+
+          // Prefer the server's distance (it can factor routing), but if it
+          // came back as the 0.0 placeholder, fall back to a Haversine
+          // calculation using the user's live position and the store's
+          // coordinates so the UI never shows the misleading "0.0 كم".
+          final double distance = backendDistance > 0.0
+              ? backendDistance
+              : LocationService.haversineKm(
+                  lat1: position?.latitude,
+                  lng1: position?.longitude,
+                  lat2: storeLat,
+                  lng2: storeLng,
+                );
+
+          return _StoreItem(
+            id: s['id']?.toString() ?? '',
+            name: s['name'] ?? '',
+            category: s['category'] ?? '',
+            rating: (s['rating'] as num?)?.toDouble() ?? 0.0,
+            distanceKm: distance,
+            lat: storeLat,
+            lng: storeLng,
+          );
+        }).toList();
+
+        _loadedReels = (reelsResult['reels'] as List? ?? []).map((r) => _ReelItem(
+          r['store_name'] ?? '', r['title'] ?? '', AppColors.navy,
+        )).toList();
+
+        // No-op since we don't display a local error state, but we preserve loaded lists
+      });
+    } catch (e) {
+      // Don't swallow errors silently — without this the user sees the
+      // empty-state copy ("ما لقينا نتائج") even when the network is down,
+      // which feels like a broken app rather than a transient failure.
+      debugPrint("Explore screen error loading stores/reels: $e");
+    }
   }
 
   Future<void> _startEntrance() async {
@@ -238,8 +308,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
     final expanded = SmartSearchEngine.expandQuery(q);
     ref.read(feedControllerProvider.notifier).registerSearchSignal(q);
     for (final t
-        in expanded.where((e) => e.toLowerCase() != q.toLowerCase()).take(2))
+        in expanded.where((e) => e.toLowerCase() != q.toLowerCase()).take(2)) {
       ref.read(feedControllerProvider.notifier).registerSearchSignal(t);
+    }
     _closePanel();
   }
 
@@ -254,13 +325,13 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
     final px = w * 0.05;
     final history = ref.watch(exploreSearchHistoryProvider);
 
-    var filteredStores = _stores
+    var filteredStores = _loadedStores
         .where(
           (s) =>
               SmartSearchEngine.smartMatch('${s.name} ${s.category}', _tokens),
         )
         .toList();
-    var filteredReels = _reels
+    var filteredReels = _loadedReels
         .where(
           (r) => SmartSearchEngine.smartMatch('${r.store} ${r.title}', _tokens),
         )
@@ -284,8 +355,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
         filteredReels = filteredReels.reversed.toList();
         break;
       case ExploreFilter.recommended:
-        if (filteredStores.length > 3)
+        if (filteredStores.length > 3) {
           filteredStores = filteredStores.take(3).toList();
+        }
         break;
     }
     final hasResults =
@@ -297,7 +369,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
         : _buildSuggestions();
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: AppLocalizations.of(context).isArabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         backgroundColor: cs.surface,
         body: Stack(
@@ -306,7 +378,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
             Positioned.fill(
               child: AnimatedBuilder(
                 animation: _bgController,
-                builder: (_, __) => CustomPaint(
+                builder: (_, _) => CustomPaint(
                   painter: _ExploreBgPainter(
                     progress: _bgController.value,
                     brightness: theme.brightness,
@@ -349,7 +421,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
                                       'اكتشف متاجر ومنتجات وعروض تناسبك',
                                       style: theme.textTheme.bodySmall
                                           ?.copyWith(
-                                            color: cs.onSurface.withOpacity(
+                                            color: cs.onSurface.withValues(alpha: 
                                               0.5,
                                             ),
                                           ),
@@ -363,18 +435,18 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
                                   padding: EdgeInsets.all(h * 0.012),
                                   decoration: BoxDecoration(
                                     color: cs.surfaceContainerHighest
-                                        .withOpacity(isLight ? 0.5 : 0.12),
+                                        .withValues(alpha: isLight ? 0.5 : 0.12),
                                     borderRadius: BorderRadius.circular(
                                       h * 0.016,
                                     ),
                                     border: Border.all(
-                                      color: cs.outline.withOpacity(0.1),
+                                      color: cs.outline.withValues(alpha: 0.1),
                                     ),
                                   ),
                                   child: Icon(
                                     Icons.tune_rounded,
                                     size: h * 0.022,
-                                    color: cs.onSurface.withOpacity(0.6),
+                                    color: cs.onSurface.withValues(alpha: 0.6),
                                   ),
                                 ),
                               ),
@@ -396,18 +468,18 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(h * 0.028),
                             color: isLight
-                                ? cs.surfaceContainerHighest.withOpacity(0.4)
-                                : cs.surfaceContainerHighest.withOpacity(0.12),
+                                ? cs.surfaceContainerHighest.withValues(alpha: 0.4)
+                                : cs.surfaceContainerHighest.withValues(alpha: 0.12),
                             border: Border.all(
                               color: _searchFocus.hasFocus
-                                  ? AppColors.teal.withOpacity(0.4)
-                                  : cs.outline.withOpacity(0.08),
+                                  ? AppColors.teal.withValues(alpha: 0.4)
+                                  : cs.outline.withValues(alpha: 0.08),
                               width: _searchFocus.hasFocus ? 1.5 : 1,
                             ),
                             boxShadow: _searchFocus.hasFocus
                                 ? [
                                     BoxShadow(
-                                      color: AppColors.teal.withOpacity(0.06),
+                                      color: AppColors.teal.withValues(alpha: 0.06),
                                       blurRadius: h * 0.02,
                                       spreadRadius: 1,
                                     ),
@@ -420,7 +492,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
                               Icon(
                                 Icons.search_rounded,
                                 size: h * 0.024,
-                                color: cs.onSurface.withOpacity(0.4),
+                                color: cs.onSurface.withValues(alpha: 0.4),
                               ),
                               SizedBox(width: w * 0.02),
                               Expanded(
@@ -433,10 +505,10 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
                                   decoration: InputDecoration(
                                     isCollapsed: true,
                                     border: InputBorder.none,
-                                    hintText: 'ابحث عن كنب، عطور، ملابس...',
+                                    hintText: AppLocalizations.of(context).translateString('ابحث عن كنب، عطور، ملابس...'),
                                     hintStyle: theme.textTheme.bodyMedium
                                         ?.copyWith(
-                                          color: cs.onSurface.withOpacity(0.3),
+                                          color: cs.onSurface.withValues(alpha: 0.3),
                                         ),
                                   ),
                                 ),
@@ -454,7 +526,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
                                   child: Icon(
                                     Icons.close_rounded,
                                     size: h * 0.02,
-                                    color: cs.onSurface.withOpacity(0.45),
+                                    color: cs.onSurface.withValues(alpha: 0.45),
                                   ),
                                 ),
                             ],
@@ -509,7 +581,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
                                   end: w * 0.02,
                                 ),
                                 child: _Chip(
-                                  label: f.$2,
+                                  label: AppLocalizations.of(context).translateString(f.$2),
                                   selected: _filter == f.$1,
                                   onTap: () {
                                     HapticFeedback.selectionClick();
@@ -532,7 +604,13 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
                           opacity: _contentOpacity,
                           child: !hasResults
                               ? _EmptyState(query: _searchCtrl.text.trim())
-                              : ListView(
+                              : ShoofhaRefreshIndicator(
+                                  // Real refresh — the previous version
+                                  // was a placebo that just delayed 600ms
+                                  // and called setState. Now hits the API
+                                  // again so users actually see fresh data.
+                                  onRefresh: _loadData,
+                                  child: ListView(
                                   padding: EdgeInsets.fromLTRB(
                                     px,
                                     h * 0.005,
@@ -545,33 +623,39 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
                                   children: [
                                     if (filteredCollections.isNotEmpty) ...[
                                       Text(
-                                        'تصنيفات',
+                                        AppLocalizations.of(context).translateString('تصفح حسب القسم'),
                                         style: theme.textTheme.titleSmall
                                             ?.copyWith(
                                               fontWeight: FontWeight.w800,
                                             ),
                                       ),
-                                      SizedBox(height: h * 0.01),
-                                      SizedBox(
-                                        height: h * 0.11,
-                                        child: ListView.separated(
-                                          scrollDirection: Axis.horizontal,
-                                          itemCount: filteredCollections.length,
-                                          separatorBuilder: (_, __) =>
-                                              SizedBox(width: w * 0.025),
-                                          itemBuilder: (_, i) =>
-                                              _CollectionCard(
-                                                item: filteredCollections[i],
-                                                index: i,
-                                              ),
-                                        ),
+                                      SizedBox(height: h * 0.012),
+                                      _buildSmartCategoryGrid(
+                                        filteredCollections, w, h, cs, theme,
                                       ),
                                       SizedBox(height: h * 0.025),
                                     ],
 
+                                    // -- اقتراحات لك --
+                                    if (filteredReels.isNotEmpty || filteredStores.isNotEmpty) ...[
+                                      Row(
+                                        children: [
+                                          Icon(Icons.auto_awesome, size: h * 0.02, color: AppColors.orange),
+                                          SizedBox(width: w * 0.015),
+                                          Text(
+                                            AppLocalizations.of(context).translateString('اقتراحات لك'),
+                                            style: theme.textTheme.titleSmall?.copyWith(
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      SizedBox(height: h * 0.015),
+                                    ],
+
                                     if (filteredReels.isNotEmpty) ...[
                                       Text(
-                                        'ريلز تستاهل تشوفها',
+                                        AppLocalizations.of(context).translateString('ريلز تستاهل تشوفها'),
                                         style: theme.textTheme.titleSmall
                                             ?.copyWith(
                                               fontWeight: FontWeight.w800,
@@ -583,7 +667,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
                                         child: ListView.separated(
                                           scrollDirection: Axis.horizontal,
                                           itemCount: filteredReels.length,
-                                          separatorBuilder: (_, __) =>
+                                          separatorBuilder: (_, _) =>
                                               SizedBox(width: w * 0.025),
                                           itemBuilder: (_, i) => _ReelCard(
                                             item: filteredReels[i],
@@ -599,7 +683,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
                                         children: [
                                           Expanded(
                                             child: Text(
-                                              'متاجر',
+                                              AppLocalizations.of(context).translateString('متاجر'),
                                               style: theme.textTheme.titleSmall
                                                   ?.copyWith(
                                                     fontWeight: FontWeight.w800,
@@ -607,11 +691,11 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
                                             ),
                                           ),
                                           Text(
-                                            '${filteredStores.length} نتيجة',
+                                            '${filteredStores.length} ${AppLocalizations.of(context).translateString('نتيجة')}',
                                             style: theme.textTheme.bodySmall
                                                 ?.copyWith(
                                                   color: cs.onSurface
-                                                      .withOpacity(0.4),
+                                                      .withValues(alpha: 0.4),
                                                 ),
                                           ),
                                         ],
@@ -628,6 +712,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
                                     ],
                                   ],
                                 ),
+                                ),
                         ),
                       ),
                     ),
@@ -641,15 +726,108 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
     );
   }
 
+  Widget _buildSmartCategoryGrid(
+    List<_CollectionItem> collections, double w, double h, ColorScheme cs, ThemeData theme,
+  ) {
+    final showToggle = collections.length > 6;
+
+    return Column(
+      children: [
+        AnimatedCrossFade(
+          firstChild: GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: w * 0.03,
+              crossAxisSpacing: w * 0.03,
+              childAspectRatio: 1.6,
+            ),
+            itemCount: min(6, collections.length),
+            itemBuilder: (_, i) => _CollectionCard(
+              item: collections[i],
+              index: i,
+            ),
+          ),
+          secondChild: GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: w * 0.03,
+              crossAxisSpacing: w * 0.03,
+              childAspectRatio: 1.6,
+            ),
+            itemCount: collections.length,
+            itemBuilder: (_, i) => _CollectionCard(
+              item: collections[i],
+              index: i,
+            ),
+          ),
+          crossFadeState: _showAllCategories
+              ? CrossFadeState.showSecond
+              : CrossFadeState.showFirst,
+          duration: const Duration(milliseconds: 350),
+          sizeCurve: Curves.easeInOut,
+        ),
+        if (showToggle) ...[
+          SizedBox(height: h * 0.012),
+          GestureDetector(
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(() => _showAllCategories = !_showAllCategories);
+            },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              padding: EdgeInsets.symmetric(
+                horizontal: w * 0.05,
+                vertical: h * 0.01,
+              ),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(h * 0.02),
+                color: AppColors.teal.withValues(alpha: 0.08),
+                border: Border.all(
+                  color: AppColors.teal.withValues(alpha: 0.2),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    AppLocalizations.of(context).translateString(_showAllCategories ? 'عرض أقل' : 'عرض الكل'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: AppColors.teal,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  SizedBox(width: w * 0.015),
+                  AnimatedRotation(
+                    turns: _showAllCategories ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 300),
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: h * 0.022,
+                      color: AppColors.teal,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   List<String> _buildSuggestions() {
     final out = <String>{_query};
-    if (!_query.endsWith('ات') && _query.length >= 2) out.add('${_query}ات');
+    if (!_query.endsWith('ات') && _query.length >= 2) out.add('$_queryات');
     if (_query.length >= 2) {
       out.add('$_query عروض');
       out.add('$_query قريب');
     }
     out.addAll(
-      _stores
+      _loadedStores
           .where(
             (s) => SmartSearchEngine.smartMatch(
               '${s.name} ${s.category}',
@@ -667,56 +845,151 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
     final cs = theme.colorScheme;
     final h = MediaQuery.sizeOf(context).height;
     final w = MediaQuery.sizeOf(context).width;
-    showModalBottomSheet(
+    ExploreFilter selectedFilter = _filter;
+
+    showGlassBottomSheet(
       context: context,
-      backgroundColor: Colors.transparent,
-      builder: (_) => Container(
-        padding: EdgeInsets.fromLTRB(
-          w * 0.06,
-          h * 0.015,
-          w * 0.06,
-          h * 0.02 + MediaQuery.of(context).viewPadding.bottom,
-        ),
-        decoration: BoxDecoration(
-          color: cs.surface,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(h * 0.03)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: w * 0.12,
-              height: h * 0.005,
-              decoration: BoxDecoration(
-                color: cs.onSurface.withOpacity(0.15),
-                borderRadius: BorderRadius.circular(999),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sbCtx, setSheetState) {
+          Widget filterOption(ExploreFilter filter, String label, IconData icon) {
+            final isSelected = selectedFilter == filter;
+            return GestureDetector(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setSheetState(() => selectedFilter = filter);
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding: EdgeInsets.symmetric(
+                  horizontal: w * 0.04,
+                  vertical: h * 0.016,
+                ),
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? AppColors.teal.withValues(alpha: 0.1)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(h * 0.014),
+                  border: Border.all(
+                    color: isSelected
+                        ? AppColors.teal.withValues(alpha: 0.4)
+                        : cs.outline.withValues(alpha: 0.08),
+                    width: isSelected ? 1.5 : 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: EdgeInsets.all(h * 0.008),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? AppColors.teal.withValues(alpha: 0.15)
+                            : cs.surfaceContainerHighest.withValues(alpha: 0.3),
+                        borderRadius: BorderRadius.circular(h * 0.01),
+                      ),
+                      child: Icon(
+                        icon,
+                        size: h * 0.022,
+                        color: isSelected
+                            ? AppColors.teal
+                            : cs.onSurface.withValues(alpha: 0.5),
+                      ),
+                    ),
+                    SizedBox(width: w * 0.03),
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                          color: isSelected
+                              ? AppColors.teal
+                              : cs.onSurface.withValues(alpha: 0.7),
+                        ),
+                      ),
+                    ),
+                    if (isSelected)
+                      Icon(
+                        Icons.check_circle_rounded,
+                        size: h * 0.024,
+                        color: AppColors.teal,
+                      ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          return Directionality(
+            textDirection: AppLocalizations.of(context).isArabic ? TextDirection.rtl : TextDirection.ltr,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                w * 0.06,
+                h * 0.01,
+                w * 0.06,
+                h * 0.02 + MediaQuery.of(context).viewPadding.bottom,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(height: h * 0.005),
+                  Text(
+                    'ترتيب النتائج',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  SizedBox(height: h * 0.006),
+                  Text(
+                    'اختر طريقة عرض المتاجر والنتائج',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: cs.onSurface.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  SizedBox(height: h * 0.02),
+                  filterOption(ExploreFilter.all, 'الكل', Icons.grid_view_rounded),
+                  SizedBox(height: h * 0.01),
+                  filterOption(ExploreFilter.near, 'الأقرب', Icons.near_me_rounded),
+                  SizedBox(height: h * 0.01),
+                  filterOption(ExploreFilter.topRated, 'الأعلى تقييماً', Icons.star_rounded),
+                  SizedBox(height: h * 0.01),
+                  filterOption(ExploreFilter.newest, 'الأحدث', Icons.schedule_rounded),
+                  SizedBox(height: h * 0.025),
+                  SizedBox(
+                    width: double.infinity,
+                    height: h * 0.055,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [AppColors.teal, AppColors.purple],
+                        ),
+                        borderRadius: BorderRadius.circular(h * 0.014),
+                      ),
+                      child: FilledButton(
+                        onPressed: () {
+                          setState(() => _filter = selectedFilter);
+                          Navigator.of(sheetCtx).pop();
+                        },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.transparent,
+                          shadowColor: Colors.transparent,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(h * 0.014),
+                          ),
+                        ),
+                        child: Text(
+                          'تطبيق',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-            SizedBox(height: h * 0.02),
-            Text(
-              'فلاتر متقدمة',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            SizedBox(height: h * 0.01),
-            Text(
-              'قريباً — تصنيف، سعر، تقييم، مسافة.',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: cs.onSurface.withOpacity(0.6),
-              ),
-            ),
-            SizedBox(height: h * 0.025),
-            SizedBox(
-              width: double.infinity,
-              height: h * 0.055,
-              child: FilledButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('تمام'),
-              ),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -752,13 +1025,13 @@ class _Chip extends StatelessWidget {
           borderRadius: BorderRadius.circular(h * 0.02),
           color: selected ? AppColors.teal : Colors.transparent,
           border: Border.all(
-            color: selected ? AppColors.teal : cs.outline.withOpacity(0.15),
+            color: selected ? AppColors.teal : cs.outline.withValues(alpha: 0.15),
           ),
         ),
         child: Text(
           label,
           style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: selected ? Colors.white : cs.onSurface.withOpacity(0.6),
+            color: selected ? Colors.white : cs.onSurface.withValues(alpha: 0.6),
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           ),
         ),
@@ -778,15 +1051,25 @@ class _CollectionCard extends StatelessWidget {
     final w = MediaQuery.sizeOf(context).width;
     final gradients = [
       const [AppColors.navy, AppColors.purple],
-      [AppColors.teal, AppColors.purple.withOpacity(0.8)],
+      [AppColors.teal, AppColors.purple.withValues(alpha: 0.8)],
       const [Color(0xFFB23A48), Color(0xFF3D155F)],
       [AppColors.navy, AppColors.teal],
       const [Color(0xFF5D4037), Color(0xFFBF360C)],
       const [AppColors.purple, Color(0xFF880E4F)],
     ];
     final colors = gradients[index % gradients.length];
-    return Container(
-      width: w * 0.28,
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.mediumImpact();
+        context.push('/category/${item.id}', extra: {
+          'name': item.title,
+          'icon': item.icon.codePoint,
+          'iconFamily': item.icon.fontFamily,
+          'color': item.color.toARGB32(),
+          'subcategories': item.subcategories,
+        });
+      },
+      child: Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(h * 0.018),
         gradient: LinearGradient(
@@ -802,11 +1085,11 @@ class _CollectionCard extends StatelessWidget {
         children: [
           Icon(
             item.icon,
-            color: Colors.white.withOpacity(0.9),
+            color: Colors.white.withValues(alpha: 0.9),
             size: h * 0.026,
           ),
           Text(
-            item.title,
+            AppLocalizations.of(context).translateString(item.title),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(
@@ -816,6 +1099,7 @@ class _CollectionCard extends StatelessWidget {
           ),
         ],
       ),
+    ),
     );
   }
 }
@@ -850,8 +1134,8 @@ class _ReelCardState extends State<_ReelCard> {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                widget.item.color.withOpacity(0.9),
-                widget.item.color.withOpacity(0.5),
+                widget.item.color.withValues(alpha: 0.9),
+                widget.item.color.withValues(alpha: 0.5),
               ],
             ),
           ),
@@ -863,14 +1147,14 @@ class _ReelCardState extends State<_ReelCard> {
                 children: [
                   Icon(
                     Icons.play_circle_fill_rounded,
-                    color: Colors.white.withOpacity(0.8),
+                    color: Colors.white.withValues(alpha: 0.8),
                     size: h * 0.02,
                   ),
                   SizedBox(width: widget.width * 0.06),
                   Text(
                     'ريل',
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: Colors.white.withOpacity(0.75),
+                      color: Colors.white.withValues(alpha: 0.75),
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -890,7 +1174,7 @@ class _ReelCardState extends State<_ReelCard> {
               Text(
                 widget.item.title,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: Colors.white.withOpacity(0.85),
+                  color: Colors.white.withValues(alpha: 0.85),
                 ),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
@@ -923,7 +1207,12 @@ class _StoreTileState extends State<_StoreTile> {
       onTapDown: (_) => setState(() => _scale = 0.98),
       onTapUp: (_) => setState(() => _scale = 1.0),
       onTapCancel: () => setState(() => _scale = 1.0),
-      onTap: () => HapticFeedback.selectionClick(),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        if (widget.item.id.isNotEmpty) {
+          context.push('/store/${widget.item.id}');
+        }
+      },
       child: AnimatedScale(
         scale: _scale,
         duration: const Duration(milliseconds: 100),
@@ -932,27 +1221,30 @@ class _StoreTileState extends State<_StoreTile> {
           decoration: BoxDecoration(
             color: isLight
                 ? theme.cardColor
-                : cs.surfaceContainerHighest.withOpacity(0.1),
+                : cs.surfaceContainerHighest.withValues(alpha: 0.1),
             borderRadius: BorderRadius.circular(h * 0.018),
-            border: Border.all(color: cs.outline.withOpacity(0.08)),
+            border: Border.all(color: cs.outline.withValues(alpha: 0.08)),
           ),
           child: Row(
             children: [
-              Container(
-                width: h * 0.055,
-                height: h * 0.055,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(h * 0.014),
-                  gradient: const LinearGradient(
-                    colors: [AppColors.navy, AppColors.purple],
+              Hero(
+                tag: 'store-hero-${widget.item.name.toLowerCase().replaceAll(' ', '-')}',
+                child: Container(
+                  width: h * 0.055,
+                  height: h * 0.055,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(h * 0.014),
+                    gradient: const LinearGradient(
+                      colors: [AppColors.navy, AppColors.purple],
+                    ),
                   ),
-                ),
-                child: Center(
-                  child: Text(
-                    widget.item.name.isNotEmpty ? widget.item.name[0] : 'S',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
+                  child: Center(
+                    child: Text(
+                      widget.item.name.isNotEmpty ? widget.item.name[0] : 'S',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                 ),
@@ -985,28 +1277,35 @@ class _StoreTileState extends State<_StoreTile> {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        SizedBox(width: w * 0.025),
-                        Icon(
-                          Icons.location_on_outlined,
-                          size: h * 0.016,
-                          color: AppColors.teal,
-                        ),
-                        SizedBox(width: w * 0.005),
-                        Text(
-                          '${widget.item.distanceKm.toStringAsFixed(1)} كم',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: cs.onSurface.withOpacity(0.5),
+                        // Only render the distance chip when we actually
+                        // have a meaningful value (> 0 km). Avoids the
+                        // misleading "0.0 كم" placeholder that used to
+                        // show when location permission was denied or the
+                        // store had no coordinates.
+                        if (widget.item.distanceKm > 0.0) ...[
+                          SizedBox(width: w * 0.025),
+                          Icon(
+                            Icons.location_on_outlined,
+                            size: h * 0.016,
+                            color: AppColors.teal,
                           ),
-                        ),
+                          SizedBox(width: w * 0.005),
+                          Text(
+                            '${widget.item.distanceKm.toStringAsFixed(1)} كم',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: cs.onSurface.withValues(alpha: 0.5),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ],
                 ),
               ),
               Icon(
-                Icons.chevron_left,
+                Icons.chevron_left_rounded,
                 size: h * 0.022,
-                color: cs.onSurface.withOpacity(0.25),
+                color: cs.onSurface.withValues(alpha: 0.25),
               ),
             ],
           ),
@@ -1046,10 +1345,10 @@ class _SearchPanel extends StatelessWidget {
         decoration: BoxDecoration(
           color: cs.surface,
           borderRadius: BorderRadius.circular(h * 0.018),
-          border: Border.all(color: cs.outline.withOpacity(0.08)),
+          border: Border.all(color: cs.outline.withValues(alpha: 0.08)),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(isLight ? 0.06 : 0.4),
+              color: Colors.black.withValues(alpha: isLight ? 0.06 : 0.4),
               blurRadius: h * 0.02,
               offset: Offset(0, h * 0.008),
             ),
@@ -1073,7 +1372,7 @@ class _SearchPanel extends StatelessWidget {
                     child: Text(
                       'مسح',
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: cs.error.withOpacity(0.7),
+                        color: cs.error.withValues(alpha: 0.7),
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -1102,7 +1401,7 @@ class _SearchPanel extends StatelessWidget {
                     .toList(),
               ),
               SizedBox(height: h * 0.012),
-              Divider(color: cs.outline.withOpacity(0.08), height: 1),
+              Divider(color: cs.outline.withValues(alpha: 0.08), height: 1),
               SizedBox(height: h * 0.01),
             ],
             Text(
@@ -1123,7 +1422,7 @@ class _SearchPanel extends StatelessWidget {
                       Icon(
                         SmartSearchEngine.iconForQuery(s),
                         size: h * 0.02,
-                        color: cs.onSurface.withOpacity(0.5),
+                        color: cs.onSurface.withValues(alpha: 0.5),
                       ),
                       SizedBox(width: w * 0.025),
                       Expanded(
@@ -1137,7 +1436,7 @@ class _SearchPanel extends StatelessWidget {
                       Icon(
                         Icons.north_west_rounded,
                         size: h * 0.016,
-                        color: cs.onSurface.withOpacity(0.3),
+                        color: cs.onSurface.withValues(alpha: 0.3),
                       ),
                     ],
                   ),
@@ -1169,7 +1468,7 @@ class _EmptyState extends StatelessWidget {
             Icon(
               Icons.search_off_rounded,
               size: h * 0.06,
-              color: cs.onSurface.withOpacity(0.2),
+              color: cs.onSurface.withValues(alpha: 0.2),
             ),
             SizedBox(height: h * 0.015),
             Text(
@@ -1177,7 +1476,7 @@ class _EmptyState extends StatelessWidget {
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyLarge?.copyWith(
                 fontWeight: FontWeight.w700,
-                color: cs.onSurface.withOpacity(0.5),
+                color: cs.onSurface.withValues(alpha: 0.5),
               ),
             ),
             if (query.isNotEmpty) ...[
@@ -1185,7 +1484,7 @@ class _EmptyState extends StatelessWidget {
               Text(
                 'جرب كلمة ثانية',
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: cs.onSurface.withOpacity(0.35),
+                  color: cs.onSurface.withValues(alpha: 0.35),
                 ),
               ),
             ],
@@ -1199,7 +1498,10 @@ class _EmptyState extends StatelessWidget {
 class _CollectionItem {
   final String title;
   final IconData icon;
-  const _CollectionItem(this.title, this.icon);
+  final String id;
+  final Color color;
+  final List<String> subcategories;
+  const _CollectionItem(this.title, this.icon, this.id, this.color, this.subcategories);
 }
 
 class _ReelItem {
@@ -1209,9 +1511,18 @@ class _ReelItem {
 }
 
 class _StoreItem {
-  final String name, category;
+  final String id, name, category;
   final double distanceKm, rating;
-  const _StoreItem(this.name, this.category, this.distanceKm, this.rating);
+  final double? lat, lng;
+  const _StoreItem({
+    required this.id,
+    required this.name,
+    required this.category,
+    required this.distanceKm,
+    required this.rating,
+    this.lat,
+    this.lng,
+  });
 }
 
 class _ExploreBgPainter extends CustomPainter {
@@ -1236,7 +1547,7 @@ class _ExploreBgPainter extends CustomPainter {
         ..shader =
             RadialGradient(
               colors: [
-                AppColors.navy.withOpacity(isLight ? 0.04 : 0.08),
+                AppColors.navy.withValues(alpha: isLight ? 0.04 : 0.08),
                 Colors.transparent,
               ],
             ).createShader(
@@ -1252,7 +1563,7 @@ class _ExploreBgPainter extends CustomPainter {
         ..shader =
             RadialGradient(
               colors: [
-                AppColors.teal.withOpacity(isLight ? 0.03 : 0.05),
+                AppColors.teal.withValues(alpha: isLight ? 0.03 : 0.05),
                 Colors.transparent,
               ],
             ).createShader(
@@ -1260,14 +1571,15 @@ class _ExploreBgPainter extends CustomPainter {
             ),
     );
     final dp = Paint()
-      ..color = AppColors.teal.withOpacity(isLight ? 0.04 : 0.03);
+      ..color = AppColors.teal.withValues(alpha: isLight ? 0.04 : 0.03);
     final rng = Random(42);
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 5; i++) {
       canvas.drawCircle(
         Offset(rng.nextDouble() * w, rng.nextDouble() * h * 0.3),
         w * (0.003 + rng.nextDouble() * 0.005),
         dp,
       );
+    }
   }
 
   @override

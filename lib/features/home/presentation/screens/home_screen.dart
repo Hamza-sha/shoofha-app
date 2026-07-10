@@ -7,12 +7,21 @@ import 'package:shoofha/core/responsive/responsive.dart';
 import 'package:shoofha/core/theme/app_colors.dart';
 import 'package:shoofha/core/auth/guest_guard.dart';
 import 'package:shoofha/features/social/application/reactions_controller.dart';
+import 'package:shoofha/core/widgets/micro_celebrations.dart';
 
+import 'package:shoofha/features/auth/application/auth_notifier.dart';
 import 'package:shoofha/features/feed/application/feed_controller.dart';
 import 'package:shoofha/features/feed/application/feed_state.dart';
 
+import 'package:shoofha/core/services/deep_link_service.dart';
+import 'package:shoofha/core/api/upload_api.dart';
+import 'package:shoofha/core/services/video_cache_service.dart';
+
+import 'package:shoofha/core/widgets/premium_snackbar.dart';
+import 'package:shoofha/core/widgets/shimmer_loading.dart';
 import '../widgets/feed_reel_card.dart';
 import '../widgets/feed_top_bar.dart';
+import 'package:shoofha/core/localization/app_localizations.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -25,8 +34,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   late final PageController _forYouController;
   late final PageController _followingController;
   late final PageController _searchController;
+  final Map<FeedMode, int> _activeIndices = {};
 
-  final int _unreadCountMock = 3;
+  final int _unreadCountMock = 0;
 
   @override
   void initState() {
@@ -34,6 +44,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _forYouController = PageController();
     _followingController = PageController();
     _searchController = PageController();
+
+    // Wire saved interests to feed controller on launch
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final interests = authNotifier.interests;
+      if (interests.isNotEmpty) {
+        ref.read(feedControllerProvider.notifier).setInterests(interests);
+      }
+    });
   }
 
   @override
@@ -72,23 +90,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _toggleLike(FeedReel reel, BuildContext context) async {
     final allowed = await requireLogin(context);
     if (!allowed) return;
-    if (!mounted) return;
+    if (!mounted || !context.mounted) return;
     HapticFeedback.lightImpact();
+    if (!_isLiked(reel)) {
+      CelebrationController.onFirstLike(context);
+    }
     ref.read(reactionsControllerProvider.notifier).toggleLikeReel(reel.id);
   }
 
   Future<void> _toggleSave(FeedReel reel, BuildContext context) async {
     final allowed = await requireLogin(context);
     if (!allowed) return;
-    if (!mounted) return;
+    if (!mounted || !context.mounted) return;
     HapticFeedback.lightImpact();
+    if (!_isSaved(reel)) {
+      CelebrationController.onSave(context);
+    }
     ref.read(reactionsControllerProvider.notifier).toggleSaveReel(reel.id);
   }
 
   Future<void> _toggleFollow(FeedReel reel, BuildContext context) async {
     final allowed = await requireLogin(context);
     if (!allowed) return;
-    if (!mounted) return;
+    if (!mounted || !context.mounted) return;
     HapticFeedback.selectionClick();
 
     final current = ref.read(feedControllerProvider).followingStoreIds;
@@ -101,15 +125,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
     ref.read(feedControllerProvider.notifier).setFollowingStores(next);
 
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          isFollowing ? 'تم إلغاء متابعة المتجر' : 'تمت متابعة المتجر ✅',
-        ),
-        duration: const Duration(milliseconds: 900),
-        behavior: SnackBarBehavior.floating,
-      ),
+    if (!isFollowing) {
+      CelebrationController.onFollow(context);
+    }
+
+    PremiumSnackBar.show(
+      context,
+      message: isFollowing ? 'تم إلغاء متابعة المتجر' : 'تمت متابعة المتجر ✅',
+      type: isFollowing ? SnackBarType.info : SnackBarType.success,
+      duration: const Duration(milliseconds: 900),
     );
   }
 
@@ -140,7 +164,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             borderRadius: BorderRadius.vertical(top: Radius.circular(radius)),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(
+                color: Colors.black.withValues(alpha: 
                   theme.brightness == Brightness.light ? 0.08 : 0.5,
                 ),
                 blurRadius: h * 0.03,
@@ -157,7 +181,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   width: w * 0.12,
                   height: h * 0.006,
                   decoration: BoxDecoration(
-                    color: cs.onSurface.withOpacity(0.18),
+                    color: cs.onSurface.withValues(alpha: 0.18),
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
@@ -182,7 +206,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               Text(
                 'شارك عرض "${reel.storeName}" مع أصحابك.',
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  color: cs.onSurface.withOpacity(0.7),
+                  color: cs.onSurface.withValues(alpha: 0.7),
                 ),
               ),
               SizedBox(height: h * 0.02),
@@ -193,14 +217,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       label: 'نسخ الرابط',
                       icon: Icons.link,
                       onTap: () {
+                        final url = DeepLinkService.reelUrl(reel.id);
+                        Clipboard.setData(ClipboardData(text: url));
                         Navigator.of(context).pop();
-                        ScaffoldMessenger.of(context).clearSnackBars();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('تم نسخ الرابط'),
-                            duration: Duration(milliseconds: 900),
-                            behavior: SnackBarBehavior.floating,
-                          ),
+                        PremiumSnackBar.show(
+                          context,
+                          message: 'تم نسخ الرابط ✅',
+                          type: SnackBarType.success,
+                          duration: const Duration(milliseconds: 900),
                         );
                       },
                     ),
@@ -208,37 +232,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   SizedBox(width: w * 0.03),
                   Expanded(
                     child: _ShareAction(
-                      label: 'واتساب',
-                      icon: Icons.chat_bubble_outline,
+                      label: 'مشاركة',
+                      icon: Icons.share_outlined,
                       onTap: () {
                         Navigator.of(context).pop();
-                        _showComingSoon(context);
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              SizedBox(height: h * 0.015),
-              Row(
-                children: [
-                  Expanded(
-                    child: _ShareAction(
-                      label: 'انستغرام',
-                      icon: Icons.camera_alt_outlined,
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        _showComingSoon(context);
-                      },
-                    ),
-                  ),
-                  SizedBox(width: w * 0.03),
-                  Expanded(
-                    child: _ShareAction(
-                      label: 'المزيد',
-                      icon: Icons.more_horiz,
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        _showComingSoon(context);
+                        DeepLinkService.shareReel(
+                          reelId: reel.id,
+                          storeName: reel.storeName,
+                          title: reel.title,
+                        );
                       },
                     ),
                   ),
@@ -252,30 +254,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  void _showComingSoon(BuildContext context) {
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('قريباً'),
-        duration: Duration(milliseconds: 900),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final h = Responsive.height(context);
     final w = Responsive.width(context);
     final paddingTop = MediaQuery.of(context).padding.top;
+    final paddingBottom = h * 0.072 + MediaQuery.paddingOf(context).bottom;
 
     final feedState = ref.watch(feedControllerProvider);
     final reels = feedState.reels;
     final controller = _controllerForMode(feedState.mode);
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: AppLocalizations.of(context).isArabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
+        extendBody: true,
+        backgroundColor: Colors.black,
         body: Stack(
           children: [
             // الخلفية
@@ -303,16 +297,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   key: ValueKey(feedState.mode),
                   builder: (_) {
                     if (reels.isEmpty && feedState.isLoading) {
-                      return Center(
-                        child: SizedBox(
-                          height: h * 0.05,
-                          width: h * 0.05,
-                          child: const CircularProgressIndicator(
-                            strokeWidth: 2.2,
-                            color: Colors.white,
-                          ),
-                        ),
-                      );
+                      // Reel-shaped shimmer matching the actual feed card
+                      // layout (full-bleed video + bottom info row). Way
+                      // less jarring than a tiny white spinner over the
+                      // gradient — perceived perf goes up significantly.
+                      return _ReelShimmer(h: h, w: w, paddingBottom: paddingBottom);
                     }
 
                     if (reels.isEmpty && feedState.mode == FeedMode.following) {
@@ -330,8 +319,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       controller: controller,
                       scrollDirection: Axis.vertical,
                       itemCount: reels.length,
+                      // Infinite scroll: when the user is within 3 reels of
+                      // the end, ask the controller to load the next page.
+                      // Guarded inside `loadMore()` against concurrent calls
+                      // and end-of-feed, so firing this eagerly is safe.
+                      onPageChanged: (index) {
+                        setState(() {
+                          _activeIndices[feedState.mode] = index;
+                        });
+                        // Pre-cache the next 3 videos for smooth scrolling
+                        final nextIndices = [
+                          if (index + 1 < reels.length) index + 1,
+                          if (index + 2 < reels.length) index + 2,
+                          if (index + 3 < reels.length) index + 3,
+                        ];
+                        final urlsToCache = nextIndices
+                            .map((i) => UploadApi.fullUrl(reels[i].videoUrl))
+                            .toList();
+                        if (urlsToCache.isNotEmpty) {
+                          VideoCacheService.preCacheVideos(urlsToCache);
+                        }
+
+                        if (!feedState.hasMore || feedState.isLoadingMore) {
+                          return;
+                        }
+                        if (index >= reels.length - 3) {
+                          ref
+                              .read(feedControllerProvider.notifier)
+                              .loadMore();
+                        }
+                      },
                       itemBuilder: (context, index) {
                         final reel = reels[index];
+                        final isPlayActive = index == (_activeIndices[feedState.mode] ?? 0);
                         return FeedReelCard(
                           key: ValueKey(reel.id),
                           reel: reel,
@@ -339,12 +359,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           isSaved: _isSaved(reel),
                           isFollowing: _isFollowingStore(reel.storeId),
                           paddingTop: paddingTop,
+                          paddingBottom: paddingBottom,
                           onLike: () => _toggleLike(reel, context),
                           onSave: () => _toggleSave(reel, context),
                           onShare: () => _openShareSheet(context, reel),
                           onFollow: () => _toggleFollow(reel, context),
                           onOpenStore: () => _openStore(reel, context),
                           formatLikes: _formatLikes,
+                          isPlayActive: isPlayActive,
                         );
                       },
                     );
@@ -368,7 +390,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       .read(feedControllerProvider.notifier)
                       .setMode(FeedMode.forYou);
                 },
-                onFollowingTap: () {
+                onFollowingTap: () async {
+                  final allowed = await requireLogin(context);
+                  if (!allowed) return;
+                  if (!mounted) return;
                   ref
                       .read(feedControllerProvider.notifier)
                       .setMode(FeedMode.following);
@@ -376,7 +401,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 onMessagesTap: () async {
                   final allowed = await requireLogin(context);
                   if (!allowed) return;
-                  if (!mounted) return;
+                  if (!mounted || !context.mounted) return;
                   context.pushNamed('messages');
                 },
               ),
@@ -616,7 +641,7 @@ class _EmptyExploreStateState extends State<_EmptyExploreState>
                     ),
                     SizedBox(height: h * 0.008),
                     Text(
-                      'قريباً رح تبلّش تشوف عروض حسب اهتماماتك.',
+                      'تابع المتاجر وشاهد ريلز حسب اهتماماتك.',
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: Colors.white.withValues(alpha: 0.78),
                       ),
@@ -661,12 +686,12 @@ class _ShareAction extends StatelessWidget {
           vertical: h * 0.014,
         ),
         decoration: BoxDecoration(
-          color: cs.surfaceContainerHighest.withOpacity(
+          color: cs.surfaceContainerHighest.withValues(alpha: 
             theme.brightness == Brightness.light ? 0.55 : 0.16,
           ),
           borderRadius: BorderRadius.circular(radius),
           border: Border.all(
-            color: cs.outline.withOpacity(
+            color: cs.outline.withValues(alpha: 
               theme.brightness == Brightness.light ? 0.18 : 0.28,
             ),
           ),
@@ -680,12 +705,73 @@ class _ShareAction extends StatelessWidget {
               label,
               style: theme.textTheme.bodyMedium?.copyWith(
                 fontWeight: FontWeight.w800,
-                color: cs.onSurface.withOpacity(0.85),
+                color: cs.onSurface.withValues(alpha: 0.85),
               ),
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Loading skeleton shaped like a reel feed card.
+///
+/// Matches the visible structure of `FeedReelCard`: full-bleed video area,
+/// bottom-right action stack (like / save / share avatars), and bottom-left
+/// title + subtitle + price + CTA block. Replaces a small white spinner
+/// floating in the middle of the gradient — that pattern made cold-start
+/// look broken on slower networks.
+class _ReelShimmer extends StatelessWidget {
+  final double h, w;
+  final double paddingBottom;
+  const _ReelShimmer({required this.h, required this.w, required this.paddingBottom});
+
+  @override
+  Widget build(BuildContext context) {
+    // Soft dark wash on top of the shimmer keeps the placeholders visible
+    // against the home screen's dark gradient. ShimmerBox itself uses the
+    // theme's brightness to pick its own colors, so we just add a uniform
+    // overlay rather than fighting its API.
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: ColoredBox(color: Colors.black.withValues(alpha: 0.55)),
+        ),
+        // Right-side action column (like / save / share / follow)
+        Positioned(
+          right: w * 0.04,
+          bottom: paddingBottom + h * 0.08,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: List.generate(
+              4,
+              (i) => Padding(
+                padding: EdgeInsets.only(bottom: h * 0.020),
+                child: ClipOval(
+                  child: ShimmerBox(width: 48, height: 48, borderRadius: 24),
+                ),
+              ),
+            ),
+          ),
+        ),
+        // Left-side title + subtitle + CTA
+        Positioned(
+          left: w * 0.04,
+          right: w * 0.22,
+          bottom: paddingBottom,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ShimmerBox(width: w * 0.4, height: 18),
+              const SizedBox(height: 10),
+              ShimmerBox(width: w * 0.6, height: 14),
+              const SizedBox(height: 18),
+              ShimmerBox(width: w * 0.45, height: 42, borderRadius: 12),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

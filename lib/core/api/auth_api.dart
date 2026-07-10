@@ -1,0 +1,153 @@
+import 'api_client.dart';
+
+class AuthApi {
+  static Future<Map<String, dynamic>> signup({
+    required String name,
+    required String password,
+    String? phone,
+    String? email,
+  }) async {
+    final payload = {
+      'name': name,
+      'password': password,
+      if (phone != null && phone.isNotEmpty) 'phone': phone,
+      if (email != null && email.isNotEmpty) 'email': email,
+    };
+    assert(() {
+      print('Signup request payload: $payload');
+      return true;
+    }());
+    return ApiClient.post('/auth/signup', body: payload, auth: false);
+  }
+
+  /// Login with phone **or** email. Backend branches on whether the
+  /// identifier contains '@' to decide which column to match.
+  ///
+  /// The backend field is historically named `phone`, so we keep that wire
+  /// name but accept any identifier.
+  static Future<Map<String, dynamic>> login({
+    required String identifier,
+    required String password,
+  }) async {
+    return ApiClient.post('/auth/login', body: {
+      'phone': identifier,
+      'password': password,
+    }, auth: false);
+  }
+
+  static Future<Map<String, dynamic>> sendOtp({String? phone, String? email}) async {
+    final payload = {
+      if (phone != null && phone.isNotEmpty) 'phone': phone,
+      if (email != null && email.isNotEmpty) 'email': email,
+    };
+    try {
+      final res = await ApiClient.post('/auth/send-otp', body: payload, auth: false);
+      assert(() {
+        print('sendOtp success response: $res');
+        return true;
+      }());
+      return res;
+    } on ApiException catch (e) {
+      assert(() {
+        print('sendOtp failed status code: ${e.statusCode}, message: ${e.message}');
+        return true;
+      }());
+      rethrow;
+    }
+  }
+
+  static Future<Map<String, dynamic>> verifyOtp({
+    String? phone,
+    String? email,
+    required String code,
+  }) async {
+    final payload = {
+      if (phone != null && phone.isNotEmpty) 'phone': phone,
+      if (email != null && email.isNotEmpty) 'email': email,
+      'code': code,
+    };
+    try {
+      final res = await ApiClient.post('/auth/verify-otp', body: payload, auth: false);
+      assert(() {
+        print('verifyOtp success response: $res');
+        return true;
+      }());
+      return res;
+    } on ApiException catch (e) {
+      assert(() {
+        print('verifyOtp failed status code: ${e.statusCode}, message: ${e.message}');
+        return true;
+      }());
+      rethrow;
+    }
+  }
+
+  static Future<Map<String, dynamic>> resetPassword({
+    String? phone,
+    String? email,
+    required String code,
+    required String newPassword,
+  }) async {
+    return ApiClient.post('/auth/reset-password', body: {
+      if (phone != null && phone.isNotEmpty) 'phone': phone,
+      if (email != null && email.isNotEmpty) 'email': email,
+      'code': code,
+      'new_password': newPassword,
+    }, auth: false);
+  }
+
+  static Future<Map<String, dynamic>> adminLogin({
+    required String email,
+    required String password,
+  }) async {
+    return ApiClient.post('/auth/admin-login', body: {
+      'email': email,
+      'password': password,
+    }, auth: false);
+  }
+
+  static Future<Map<String, dynamic>> getMe() async {
+    return ApiClient.get('/users/me');
+  }
+
+  static Future<Map<String, dynamic>> updateFcmToken(String token) async {
+    return ApiClient.post('/auth/update-fcm-token', body: {'fcm_token': token});
+  }
+
+  static Future<Map<String, dynamic>> updateInterests(List<String> interests) async {
+    return ApiClient.put('/users/me/interests', body: {'interests': interests});
+  }
+
+  /// Bridge client-side Firebase Phone Auth → backend verification.
+  ///
+  /// Call this immediately after `signInWithCredential` succeeds and you've
+  /// fetched `user.getIdToken()`. The backend verifies the token with
+  /// Firebase Admin (so the phone claim can't be forged) and flips
+  /// `is_verified` on the matching User row.
+  ///
+  /// [phone] is a hint used when Firebase's phone_number claim doesn't
+  /// exactly match the format stored locally (e.g. +962 vs 00962).
+  static Future<Map<String, dynamic>> firebaseVerify({
+    required String idToken,
+    String? phone,
+  }) async {
+    return ApiClient.post('/auth/firebase-verify', body: {
+      'id_token': idToken,
+      if (phone != null && phone.isNotEmpty) 'phone': phone,
+    }, auth: false);
+  }
+
+  static Future<Map<String, dynamic>> googleLogin({
+    required String idToken,
+    required String email,
+    required String name,
+    String? photoUrl,
+  }) async {
+    return ApiClient.post('/auth/google', body: {
+      'id_token': idToken,
+      'email': email,
+      'name': name,
+      if (photoUrl != null) 'photo_url': photoUrl,
+    }, auth: false);
+  }
+}

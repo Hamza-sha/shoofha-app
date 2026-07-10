@@ -1,15 +1,30 @@
 // lib/features/feed/application/feed_controller.dart
 
-import 'dart:math';
-
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/legacy.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:shoofha/core/api/reel_api.dart';
+import 'package:shoofha/features/social/application/reactions_controller.dart';
 import 'feed_state.dart';
 
 class FeedController extends StateNotifier<FeedState> {
-  FeedController() : super(FeedState.initial()) {
+  final Ref _ref;
+
+  /// Page size for paginated reel fetches. Must match what the caller
+  /// passes to `ReelApi.*Reels(perPage: ...)`. Kept small so the initial
+  /// paint is fast and the infinite scroll fires naturally as the user
+  /// swipes down.
+  static const int _pageSize = 15;
+
+  FeedController(this._ref) : super(FeedState.initial()) {
     _load(mode: state.mode);
+    
+    // Listen to changes in favorite stores and update feed
+    _ref.listen(reactionsControllerProvider, (prev, next) {
+      if (prev?.favoriteStoreIds != next.favoriteStoreIds) {
+        setFollowingStores(next.favoriteStoreIds);
+      }
+    });
   }
 
   void setMode(FeedMode mode) {
@@ -33,8 +48,6 @@ class FeedController extends StateNotifier<FeedState> {
     }
   }
 
-  /// ✅ NEW: هذا اللي رح يناديه Explore لما المستخدم يبحث (عطر/شوز/الخ..)
-  /// بدون ما نحول الهوم لمود search كامل.
   void registerSearchSignal(String query) {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return;
@@ -49,7 +62,6 @@ class FeedController extends StateNotifier<FeedState> {
       next[t] = (next[t] ?? 0) + 1.0;
     }
 
-    // cap على الحجم
     if (next.length > 25) {
       final sorted = next.entries.toList()
         ..sort((a, b) => b.value.compareTo(a.value));
@@ -59,7 +71,6 @@ class FeedController extends StateNotifier<FeedState> {
         ..addEntries(keep);
     }
 
-    // cap على الوزن
     next.updateAll((k, v) => v.clamp(0.0, 6.0));
 
     state = state.copyWith(intentWeights: next);
@@ -69,7 +80,6 @@ class FeedController extends StateNotifier<FeedState> {
     }
   }
 
-  /// (اختياري) لو بدك تفضي إشارات البحث
   void clearIntentSignals() {
     state = state.copyWith(intentWeights: const <String, double>{});
     if (state.mode == FeedMode.forYou) {
@@ -77,7 +87,6 @@ class FeedController extends StateNotifier<FeedState> {
     }
   }
 
-  /// شغّال زي قبل (لو عملت صفحة بحث منفصلة)
   void submitSearch(String query) {
     final q = query.trim();
     if (q.isEmpty) return;
@@ -103,121 +112,141 @@ class FeedController extends StateNotifier<FeedState> {
     }
   }
 
+  /// Pull-to-refresh: resets pagination and re-fetches the first page.
+  /// Distinct from `_load` because it deliberately ignores the "already
+  /// loading" guard — the user explicitly asked for fresh data.
   Future<void> refresh() async {
+    state = state.copyWith(
+      page: 1,
+      hasMore: true,
+      isLoadingMore: false,
+    );
     await _load(mode: state.mode, query: state.activeQuery);
+  }
+
+  /// Infinite scroll: fetch the next page and append to the current list.
+  /// No-op if we're already loading, there's nothing more to fetch, or
+  /// the active query is empty in search mode.
+  Future<void> loadMore() async {
+    if (state.isLoadingMore || state.isLoading || !state.hasMore) return;
+
+    if (state.isLoadingMore || state.isLoading || !state.hasMore) return;
+
+    state = state.copyWith(isLoadingMore: true);
+    final nextPage = state.page + 1;
+
+    try {
+      final batch = await switch (state.mode) {
+        FeedMode.forYou => _fetchForYouReels(page: nextPage),
+        FeedMode.following => _fetchFollowingReels(page: nextPage),
+        FeedMode.search => _fetchSearchReels(state.activeQuery ?? '', page: nextPage),
+      };
+
+      // If the server returned fewer items than a full page, we've
+      // reached the end — stop asking for more.
+      final reachedEnd = batch.length < _pageSize;
+
+      state = state.copyWith(
+        reels: [...state.reels, ...batch],
+        page: nextPage,
+        hasMore: !reachedEnd,
+        isLoadingMore: false,
+      );
+    } catch (e) {
+      debugPrint('[FeedController] loadMore error: $e');
+      state = state.copyWith(isLoadingMore: false);
+    }
   }
 
   // ----------------------
 
   Future<void> _load({required FeedMode mode, String? query}) async {
     if (state.isLoading) return;
-    state = state.copyWith(isLoading: true);
+    // A fresh load resets pagination.
+    state = state.copyWith(
+      isLoading: true,
+      page: 1,
+      hasMore: true,
+      isLoadingMore: false,
+    );
 
-    await Future<void>.delayed(const Duration(milliseconds: 220));
-
-    final reels = switch (mode) {
-      FeedMode.forYou => _buildForYouReels(
-        interests: state.interests,
-        intents: state.intentWeights,
-      ),
-      FeedMode.following => _buildFollowingReels(
-        following: state.followingStoreIds,
-      ),
-      FeedMode.search => _buildSearchReels(
-        query: query ?? state.activeQuery ?? '',
-      ),
-    };
-
-    state = state.copyWith(reels: reels, isLoading: false);
+    try {
+      final reels = await switch (mode) {
+        FeedMode.forYou => _fetchForYouReels(page: 1),
+        FeedMode.following => _fetchFollowingReels(page: 1),
+        FeedMode.search => _fetchSearchReels(query ?? state.activeQuery ?? '', page: 1),
+      };
+      state = state.copyWith(
+        reels: reels,
+        isLoading: false,
+        // If the first page already came back short, there's no more.
+        hasMore: mode != FeedMode.search && reels.length >= _pageSize,
+      );
+    } catch (e) {
+      debugPrint('[FeedController] Error loading reels: $e');
+      state = state.copyWith(isLoading: false);
+    }
   }
 
-  List<FeedReel> _buildForYouReels({
-    required Set<String> interests,
-    required Map<String, double> intents,
-  }) {
-    final base = _dummyAllReels;
-
-    final lowerInterests = interests.map((e) => e.toLowerCase()).toSet();
-    final intentEntries = intents.entries.toList();
-
-    int interestScore(FeedReel r) {
-      if (lowerInterests.isEmpty) return 0;
-      final cat = r.category.toLowerCase();
-      return lowerInterests.any((i) => cat.contains(i)) ? 6 : 0;
-    }
-
-    double intentScore(FeedReel r) {
-      if (intentEntries.isEmpty) return 0.0;
-      final hay = '${r.storeName} ${r.category} ${r.title} ${r.subtitle}'
-          .toLowerCase();
-
-      double score = 0.0;
-      for (final e in intentEntries) {
-        if (hay.contains(e.key)) {
-          score += (1.2 * e.value); // boost حسب الوزن
-        }
+  Future<List<FeedReel>> _fetchForYouReels({int page = 1}) async {
+    try {
+      final response = await ReelApi.forYouReels(
+        interests: state.interests.toList(),
+        page: page,
+        perPage: _pageSize,
+      );
+      final reelsList = response['reels'] as List<dynamic>? ?? [];
+      if (reelsList.isEmpty && page == 1) {
+        // Fallback: fetch general reels only on first-page cold start,
+        // never during pagination (would duplicate items).
+        final allResponse = await ReelApi.listReels(perPage: _pageSize);
+        final allReels = allResponse['reels'] as List<dynamic>? ?? [];
+        return allReels
+            .map((r) => FeedReel.fromApi(r as Map<String, dynamic>))
+            .toList();
       }
-      return score;
+      return reelsList
+          .map((r) => FeedReel.fromApi(r as Map<String, dynamic>))
+          .toList();
+    } catch (e) {
+      debugPrint('[FeedController] forYou fetch error: $e');
+      return [];
     }
-
-    final scored = base.map((r) {
-      final s = interestScore(r) + intentScore(r);
-      return (score: s, reel: r);
-    }).toList();
-
-    scored.sort((a, b) => b.score.compareTo(a.score));
-
-    final boosted = scored
-        .where((e) => e.score > 0)
-        .map((e) => e.reel)
-        .toList();
-    final rest = scored.where((e) => e.score <= 0).map((e) => e.reel).toList();
-
-    // ✅ Mix: 60% boosted + 40% باقي تنويع
-    final total = base.length;
-    final boostedTarget = (total * 0.60).round().clamp(0, total);
-
-    final takeBoosted = boosted.take(boostedTarget).toList();
-    final takeExplore = _shuffleStable(
-      rest,
-      seed: 19,
-    ).take(total - takeBoosted.length).toList();
-
-    final out = <FeedReel>[
-      ..._shuffleStable(takeBoosted, seed: 7),
-      ...takeExplore,
-    ];
-
-    return out.isEmpty ? _shuffleStable(base, seed: 13) : out;
   }
 
-  List<FeedReel> _buildFollowingReels({required Set<String> following}) {
-    if (following.isEmpty) return const <FeedReel>[];
-
-    final filtered = _dummyAllReels
-        .where((r) => following.contains(r.storeId))
-        .toList();
-    return _shuffleStable(filtered, seed: 31);
+  Future<List<FeedReel>> _fetchFollowingReels({int page = 1}) async {
+    try {
+      final response = await ReelApi.listReels(
+        page: page,
+        perPage: _pageSize,
+        followingOnly: true,
+      );
+      final reelsList = response['reels'] as List<dynamic>? ?? [];
+      return reelsList
+          .map((r) => FeedReel.fromApi(r as Map<String, dynamic>))
+          .toList();
+    } catch (e) {
+      debugPrint('[FeedController] following fetch error: $e');
+      return [];
+    }
   }
 
-  List<FeedReel> _buildSearchReels({required String query}) {
-    final q = query.trim().toLowerCase();
-    if (q.isEmpty) return const <FeedReel>[];
-
-    final hits = _dummyAllReels.where((r) {
-      final hay = '${r.storeName} ${r.category} ${r.title} ${r.subtitle}'
-          .toLowerCase();
-      return hay.contains(q);
-    }).toList();
-
-    if (hits.isEmpty) return const <FeedReel>[];
-
-    hits.sort((a, b) {
-      final at = a.title.toLowerCase().contains(q) ? 1 : 0;
-      final bt = b.title.toLowerCase().contains(q) ? 1 : 0;
-      return bt.compareTo(at);
-    });
-    return hits;
+  Future<List<FeedReel>> _fetchSearchReels(String query, {int page = 1}) async {
+    if (query.trim().isEmpty) return [];
+    try {
+      final response = await ReelApi.listReels(
+        page: page,
+        perPage: _pageSize,
+        search: query.trim(),
+      );
+      final reelsList = response['reels'] as List<dynamic>? ?? [];
+      return reelsList
+          .map((r) => FeedReel.fromApi(r as Map<String, dynamic>))
+          .toList();
+    } catch (e) {
+      debugPrint('[FeedController] search fetch error: $e');
+      return [];
+    }
   }
 
   List<String> _tokenize(String q) {
@@ -239,73 +268,13 @@ class FeedController extends StateNotifier<FeedState> {
 
     final out = <String, double>{};
     current.forEach((k, v) {
-      final next = v * 0.93; // decay 7%
+      final next = v * 0.93;
       if (next >= 0.25) out[k] = next;
     });
     return out;
   }
-
-  List<FeedReel> _shuffleStable(List<FeedReel> items, {required int seed}) {
-    final rnd = Random(seed);
-    final list = [...items];
-    for (int i = list.length - 1; i > 0; i--) {
-      final j = rnd.nextInt(i + 1);
-      final tmp = list[i];
-      list[i] = list[j];
-      list[j] = tmp;
-    }
-    return list;
-  }
 }
 
 final feedControllerProvider = StateNotifierProvider<FeedController, FeedState>(
-  (ref) => FeedController(),
+  (ref) => FeedController(ref),
 );
-
-const List<FeedReel> _dummyAllReels = [
-  FeedReel(
-    id: 'reel-coffee-mood',
-    storeId: 'coffee-mood',
-    storeName: 'Coffee Mood',
-    storeInitial: 'C',
-    category: 'كافيه',
-    distanceKm: 1.2,
-    likes: 12500,
-    saves: 3200,
-    title: 'خصم 30٪ على كل مشروبات القهوة المختصّة اليوم فقط!',
-    subtitle: 'جرّب لاتيه البندق أو الكابتشينو المثلّج بسعر أقل.',
-    priceLabel: 'متوسط السعر من 1.5 دينار',
-    cta: 'شوف قائمة المشروبات',
-    color: Color(0xFF6A1B9A),
-  ),
-  FeedReel(
-    id: 'reel-fit-zone',
-    storeId: 'fit-zone',
-    storeName: 'Fit Zone Gym',
-    storeInitial: 'F',
-    category: 'نادي رياضي',
-    distanceKm: 2.8,
-    likes: 9800,
-    saves: 4100,
-    title: 'اشترك اليوم وخذ أول أسبوع مجاناً!',
-    subtitle: 'أجهزة جديدة + حصص كروس فت وزومبا على مدار الأسبوع.',
-    priceLabel: 'الباقات تبدأ من 25 دينار بالشهر',
-    cta: 'شوف الباقات والعروض',
-    color: Color(0xFF1B5E20),
-  ),
-  FeedReel(
-    id: 'reel-pizza-house',
-    storeId: 'pizza-house',
-    storeName: 'Pizza House',
-    storeInitial: 'P',
-    category: 'مطعم بيتزا',
-    distanceKm: 0.9,
-    likes: 15700,
-    saves: 5200,
-    title: 'عرض العائلة: 2 بيتزا كبيرة + مشروبات',
-    subtitle: 'اختر من منيو البيتزا الخاصة ووفّر لحد 35٪.',
-    priceLabel: 'العرض بـ 14.99 دينار فقط',
-    cta: 'اطلب العرض الآن',
-    color: Color(0xFFD32F2F),
-  ),
-];
