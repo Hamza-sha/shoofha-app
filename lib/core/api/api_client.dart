@@ -60,6 +60,11 @@ class ApiClient {
     return _cachedToken;
   }
 
+  /// The persisted refresh token, needed so logout can revoke it server-side.
+  static Future<String?> getRefreshToken() async {
+    return _secureStorage.read(key: _kRefreshToken);
+  }
+
   static Future<void> saveTokens({
     required String accessToken,
     required String refreshToken,

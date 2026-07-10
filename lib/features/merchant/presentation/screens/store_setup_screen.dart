@@ -154,13 +154,17 @@ class _StoreSetupScreenState extends State<StoreSetupScreen>
         longitude: _longitude,
       );
 
+      // The backend promotes the owner user → merchant on store creation.
+      // Pull the authoritative role so the app (router + shell tabs) reflects
+      // merchant status immediately instead of waiting for the next restart.
+      await authNotifier.refreshFromBackend();
       authNotifier.completeStoreSetup();
       HapticFeedback.heavyImpact();
       // Send the user to the verification wizard so they can upload KYC
-      // docs right away while motivation is high. Their role is still
-      // "user" — the merchant dashboard is intentionally not yet
-      // accessible. After admin approval, the dashboard becomes their
-      // home for store management.
+      // docs right away while motivation is high. The user is now a
+      // merchant (role promoted on store creation); the store's own
+      // verification_status stays "draft" until KYC is submitted and an
+      // admin approves it before it can appear publicly / take orders.
       if (mounted) context.go('/store-verification');
     } on ApiException catch (e) {
       if (!mounted) return;

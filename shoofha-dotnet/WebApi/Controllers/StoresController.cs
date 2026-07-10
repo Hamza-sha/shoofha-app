@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -11,6 +10,7 @@ using Shoofha.Application.DTOs;
 using Shoofha.Application.Interfaces;
 using Shoofha.Domain.Entities;
 using Shoofha.Infrastructure.Data;
+using Shoofha.Infrastructure.Services;
 
 namespace Shoofha.WebApi.Controllers
 {
@@ -32,33 +32,25 @@ namespace Shoofha.WebApi.Controllers
             _storage = storage;
         }
 
+        // ─────────────────────────────────────────────────────────────
+        //  Public listing / details
+        // ─────────────────────────────────────────────────────────────
+
         [HttpGet]
         public async Task<IActionResult> ListStores(
             [FromQuery] int page = 1,
-            [FromQuery] int perPage = 20,
+            [FromQuery(Name = "per_page")] int perPage = 20,
             [FromQuery] string? category = null,
             [FromQuery] string? search = null,
-            [FromQuery] double? userLat = null,
-            [FromQuery] double? userLng = null)
+            [FromQuery(Name = "lat")] double? userLat = null,
+            [FromQuery(Name = "lng")] double? userLng = null)
         {
-            var cacheKey = $"stores_list_p{page}_pp{perPage}_c{category}_s{search}_lat{userLat}_lng{userLng}";
-            var cached = await _cache.GetAsync<StoreListResponseDto>(cacheKey);
-            if (cached != null)
-            {
-                return Ok(cached);
-            }
-
             var query = _db.Stores.AsNoTracking().Where(s => s.IsActive);
 
             if (!string.IsNullOrEmpty(category))
-            {
                 query = query.Where(s => s.Category == category);
-            }
-
             if (!string.IsNullOrEmpty(search))
-            {
                 query = query.Where(s => s.Name.ToLower().Contains(search.ToLower()));
-            }
 
             var total = await query.CountAsync();
 
@@ -70,81 +62,319 @@ namespace Shoofha.WebApi.Controllers
                 .ToListAsync();
 
             var storeIds = stores.Select(s => s.Id).ToList();
+            var followersMap = await CountByStoreAsync(_db.StoreFollows.Where(sf => storeIds.Contains(sf.StoreId)), sf => sf.StoreId);
+            var productsMap = await CountByStoreAsync(_db.Products.Where(p => storeIds.Contains(p.StoreId)), p => p.StoreId);
 
-            // Bulk fetch followers
-            var followersMap = await _db.StoreFollows
-                .Where(sf => storeIds.Contains(sf.StoreId))
-                .GroupBy(sf => sf.StoreId)
-                .Select(g => new { StoreId = g.Key, Count = g.Count() })
-                .ToDictionaryAsync(x => x.StoreId, x => x.Count);
-
-            // Bulk fetch products count
-            var productsMap = await _db.Products
-                .Where(p => storeIds.Contains(p.StoreId))
-                .GroupBy(p => p.StoreId)
-                .Select(g => new { StoreId = g.Key, Count = g.Count() })
-                .ToDictionaryAsync(x => x.StoreId, x => x.Count);
-
-            var storeDtos = new List<StoreResponseDto>();
-            foreach (var store in stores)
+            var storeDtos = stores.Select(store =>
             {
                 double distance = 0.0;
                 if (userLat.HasValue && userLng.HasValue && store.Latitude.HasValue && store.Longitude.HasValue)
-                {
                     distance = CalculateDistance(userLat.Value, userLng.Value, store.Latitude.Value, store.Longitude.Value);
-                }
 
-                storeDtos.Add(new StoreResponseDto
-                {
-                    Id = store.Id,
-                    Name = store.Name,
-                    Slug = store.Slug,
-                    Description = store.Description,
-                    Category = store.Category,
-                    Phone = store.Phone,
-                    LogoUrl = store.LogoUrl,
-                    CoverUrl = store.CoverUrl,
-                    Rating = store.Rating,
-                    RatingCount = store.RatingCount,
-                    Latitude = store.Latitude,
-                    Longitude = store.Longitude,
-                    IsFeatured = store.IsFeatured,
-                    VerificationStatus = store.VerificationStatus,
-                    IsVerified = store.VerificationStatus == "approved",
-                    DistanceKm = Math.Round(distance, 1),
-                    FollowersCount = followersMap.TryGetValue(store.Id, out var fCount) ? fCount : 0,
-                    ProductsCount = productsMap.TryGetValue(store.Id, out var pCount) ? pCount : 0,
-                    CreatedAt = store.CreatedAt
-                });
-            }
+                return MapStore(store,
+                    followersMap.TryGetValue(store.Id, out var f) ? f : 0,
+                    productsMap.TryGetValue(store.Id, out var p) ? p : 0,
+                    Math.Round(distance, 1));
+            }).ToList();
 
-            var response = new StoreListResponseDto
+            return Ok(new StoreListResponseDto
             {
                 Stores = storeDtos,
                 Total = total,
                 Page = page,
                 PerPage = perPage
-            };
-
-            // Cache for 5 minutes
-            await _cache.SetAsync(cacheKey, response, TimeSpan.FromMinutes(5));
-
-            return Ok(response);
+            });
         }
 
         [HttpGet("{id}")]
         public async Task<IActionResult> GetStore(string id)
         {
             var store = await _db.Stores.AsNoTracking().FirstOrDefaultAsync(s => s.Id == id);
+            if (store == null) return NotFoundStore();
+
+            var followers = await _db.StoreFollows.CountAsync(sf => sf.StoreId == store.Id);
+            var products = await _db.Products.CountAsync(p => p.StoreId == store.Id);
+            return Ok(MapStore(store, followers, products, 0.0));
+        }
+
+        // ─────────────────────────────────────────────────────────────
+        //  Merchant self-service (/me/*) — literal segments win over {id}
+        // ─────────────────────────────────────────────────────────────
+
+        [Authorize]
+        [HttpGet("me/store")]
+        public async Task<IActionResult> GetMyStore()
+        {
+            var userId = CurrentUserId();
+            if (userId == null) return Unauthorized();
+
+            var store = await _db.Stores.AsNoTracking().FirstOrDefaultAsync(s => s.OwnerId == userId);
             if (store == null)
+                return NotFound(new { code = "NO_STORE", message = "ما عندك متجر بعد", detail = "ما عندك متجر بعد" });
+
+            var followers = await _db.StoreFollows.CountAsync(sf => sf.StoreId == store.Id);
+            var products = await _db.Products.CountAsync(p => p.StoreId == store.Id);
+            return Ok(MapStore(store, followers, products, 0.0));
+        }
+
+        [Authorize]
+        [HttpGet("me/following")]
+        public async Task<IActionResult> GetMyFollowing(
+            [FromQuery] int page = 1,
+            [FromQuery(Name = "per_page")] int perPage = 50)
+        {
+            var userId = CurrentUserId();
+            if (userId == null) return Unauthorized();
+
+            var followedIds = await _db.StoreFollows
+                .Where(sf => sf.UserId == userId)
+                .Select(sf => sf.StoreId)
+                .ToListAsync();
+
+            if (followedIds.Count == 0)
+                return Ok(new StoreListResponseDto { Stores = new(), Total = 0, Page = page, PerPage = perPage });
+
+            var query = _db.Stores.AsNoTracking().Where(s => followedIds.Contains(s.Id) && s.IsActive);
+            var total = await query.CountAsync();
+            var stores = await query.Skip((page - 1) * perPage).Take(perPage).ToListAsync();
+
+            var storeIds = stores.Select(s => s.Id).ToList();
+            var followersMap = await CountByStoreAsync(_db.StoreFollows.Where(sf => storeIds.Contains(sf.StoreId)), sf => sf.StoreId);
+            var productsMap = await CountByStoreAsync(_db.Products.Where(p => storeIds.Contains(p.StoreId)), p => p.StoreId);
+
+            var dtos = stores.Select(s => MapStore(s,
+                followersMap.TryGetValue(s.Id, out var f) ? f : 0,
+                productsMap.TryGetValue(s.Id, out var p) ? p : 0, 0.0)).ToList();
+
+            return Ok(new StoreListResponseDto { Stores = dtos, Total = total, Page = page, PerPage = perPage });
+        }
+
+        [Authorize]
+        [HttpGet("me/verification")]
+        public async Task<IActionResult> GetMyVerification()
+        {
+            var userId = CurrentUserId();
+            if (userId == null) return Unauthorized();
+
+            var store = await _db.Stores.AsNoTracking().FirstOrDefaultAsync(s => s.OwnerId == userId);
+            if (store == null)
+                return NotFound(new { code = "NO_STORE", message = "ما عندك متجر بعد", detail = "ما عندك متجر بعد" });
+
+            return Ok(new VerificationStatusResponseDto
             {
-                return NotFound(new { detail = "المتجر غير موجود" });
+                VerificationStatus = store.VerificationStatus,
+                SubmittedAt = store.SubmittedAt,
+                VerifiedAt = store.VerifiedAt,
+                RejectionReason = store.RejectionReason,
+                HasCommercialRegister = !string.IsNullOrEmpty(store.CommercialRegisterUrl),
+                HasNationalId = !string.IsNullOrEmpty(store.NationalIdUrl),
+                HasIban = !string.IsNullOrEmpty(store.Iban)
+            });
+        }
+
+        [Authorize]
+        [HttpPost("me/verification/submit")]
+        public async Task<IActionResult> SubmitMyVerification([FromBody] VerificationSubmitDto req)
+        {
+            var userId = CurrentUserId();
+            if (userId == null) return Unauthorized();
+
+            var store = await _db.Stores.FirstOrDefaultAsync(s => s.OwnerId == userId);
+            if (store == null)
+                return NotFound(new { code = "NO_STORE", message = "أنشئ متجر أولاً", detail = "أنشئ متجر أولاً" });
+
+            if (store.VerificationStatus == "approved")
+                return Error(400, "ALREADY_VERIFIED", "متجرك موثّق بالفعل");
+            if (store.VerificationStatus == "pending")
+                return Error(400, "VERIFICATION_PENDING", "طلبك قيد المراجعة");
+
+            var iban = (req.Iban ?? "").Replace(" ", "").ToUpperInvariant();
+            if (!(iban.StartsWith("JO") && iban.Length == 30))
+                return Error(400, "INVALID_IBAN", "رقم IBAN غير صحيح (مثال: JO94CBJO0010000000000131000302)");
+
+            store.CommercialRegisterUrl = req.CommercialRegisterUrl;
+            store.NationalIdUrl = req.NationalIdUrl;
+            store.Iban = iban;
+            store.IbanHolderName = req.IbanHolderName?.Trim();
+            store.VerificationStatus = "pending";
+            store.SubmittedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+
+            return Ok(new VerificationStatusResponseDto
+            {
+                VerificationStatus = store.VerificationStatus,
+                SubmittedAt = store.SubmittedAt,
+                HasCommercialRegister = true,
+                HasNationalId = true,
+                HasIban = true
+            });
+        }
+
+        [Authorize]
+        [HttpGet("me/analytics")]
+        public async Task<IActionResult> GetMyAnalytics()
+        {
+            var userId = CurrentUserId();
+            if (userId == null) return Unauthorized();
+
+            var store = await _db.Stores.AsNoTracking().FirstOrDefaultAsync(s => s.OwnerId == userId);
+            if (store == null)
+                return NotFound(new { code = "NO_STORE", message = "ما عندك متجر بعد", detail = "ما عندك متجر بعد" });
+
+            var productsCount = await _db.Products.CountAsync(p => p.StoreId == store.Id);
+            var followersCount = await _db.StoreFollows.CountAsync(sf => sf.StoreId == store.Id);
+            var reelsCount = await _db.Reels.CountAsync(r => r.StoreId == store.Id);
+            var totalOrders = await _db.Orders.CountAsync(o => o.StoreId == store.Id);
+            var pendingOrders = await _db.Orders.CountAsync(o => o.StoreId == store.Id && o.Status == "pending");
+            var deliveredOrders = await _db.Orders.CountAsync(o => o.StoreId == store.Id && o.Status == "delivered");
+            var reviewsCount = await _db.Reviews.CountAsync(r => r.StoreId == store.Id);
+
+            var totalRevenue = await _db.Orders
+                .Where(o => o.StoreId == store.Id)
+                .SumAsync(o => (double?)o.Total) ?? 0.0;
+            var totalViews = await _db.Products
+                .Where(p => p.StoreId == store.Id)
+                .SumAsync(p => (int?)p.ViewsCount) ?? 0;
+
+            var reels = await _db.Reels.AsNoTracking()
+                .Where(r => r.StoreId == store.Id)
+                .OrderByDescending(r => r.CreatedAt)
+                .ToListAsync();
+
+            // NOTE: clicks/saves/sales/completions/revenue per reel are not yet
+            // instrumented in the .NET model → reported as 0 (real: unrecorded).
+            var reelDetails = reels.Select(r => new ReelAnalyticsDto
+            {
+                Id = r.Id,
+                Title = r.Caption,
+                ThumbnailUrl = null,
+                ViewsCount = r.ViewsCount,
+                LikesCount = r.LikesCount,
+                SavesCount = 0,
+                ClicksCount = 0,
+                CompletionsCount = 0,
+                SalesCount = 0,
+                Revenue = 0.0
+            }).ToList();
+
+            return Ok(new StoreAnalyticsResponseDto
+            {
+                StoreId = store.Id,
+                StoreName = store.Name,
+                Rating = store.Rating,
+                RatingCount = store.RatingCount,
+                ProductsCount = productsCount,
+                FollowersCount = followersCount,
+                ReelsCount = reelsCount,
+                TotalOrders = totalOrders,
+                TotalRevenue = Math.Round(totalRevenue, 2),
+                PendingOrders = pendingOrders,
+                DeliveredOrders = deliveredOrders,
+                ReviewsCount = reviewsCount,
+                TotalViews = totalViews,
+                ReelsDetails = reelDetails
+            });
+        }
+
+        // ─────────────────────────────────────────────────────────────
+        //  Create / update / follow
+        // ─────────────────────────────────────────────────────────────
+
+        [Authorize]
+        [HttpPost]
+        public async Task<IActionResult> CreateStore([FromBody] StoreCreateDto req)
+        {
+            var userId = CurrentUserId();
+            if (userId == null) return Unauthorized();
+
+            var user = await _db.Users.FindAsync(userId);
+            if (user == null) return Unauthorized();
+
+            if (await _db.Stores.AnyAsync(s => s.OwnerId == userId))
+                return Error(400, "STORE_ALREADY_EXISTS", "لديك متجر مسجل بالفعل");
+
+            var slug = SlugGenerator.Generate(req.Name);
+            if (await _db.Stores.AnyAsync(s => s.Slug == slug))
+                slug = $"{slug}-{Guid.NewGuid().ToString("N").Substring(0, 5)}";
+
+            var store = new Store
+            {
+                OwnerId = userId,
+                Name = req.Name,
+                Slug = slug,
+                Description = req.Description,
+                Category = req.Category,
+                Phone = req.Phone,
+                Latitude = req.Latitude,
+                Longitude = req.Longitude,
+                VerificationStatus = "draft",
+                IsActive = true
+            };
+
+            // Promote to merchant. Note: navigation property is intentionally
+            // NOT set (Owner) so the response DTO has no cycle / hash leak.
+            if (user.Role == "user")
+                user.Role = "merchant";
+
+            _db.Stores.Add(store);
+            await _db.SaveChangesAsync();
+
+            return StatusCode(201, MapStore(store, 0, 0, 0.0));
+        }
+
+        [Authorize]
+        [HttpPut("{id}")]
+        public async Task<IActionResult> UpdateStore(string id, [FromBody] StoreUpdateDto req)
+        {
+            var userId = CurrentUserId();
+            var store = await _db.Stores.FirstOrDefaultAsync(s => s.Id == id);
+            if (store == null) return NotFoundStore();
+
+            if (store.OwnerId != userId && !IsAdmin())
+                return Forbid();
+
+            store.Description = req.Description ?? store.Description;
+            store.Phone = req.Phone ?? store.Phone;
+            store.LogoUrl = req.LogoUrl ?? store.LogoUrl;
+            store.CoverUrl = req.CoverUrl ?? store.CoverUrl;
+            store.Latitude = req.Latitude ?? store.Latitude;
+            store.Longitude = req.Longitude ?? store.Longitude;
+            await _db.SaveChangesAsync();
+
+            var followers = await _db.StoreFollows.CountAsync(sf => sf.StoreId == store.Id);
+            var products = await _db.Products.CountAsync(p => p.StoreId == store.Id);
+            return Ok(MapStore(store, followers, products, 0.0));
+        }
+
+        [Authorize]
+        [HttpPost("{id}/follow")]
+        public async Task<IActionResult> FollowStore(string id)
+        {
+            var userId = CurrentUserId();
+            if (userId == null) return Unauthorized();
+
+            var store = await _db.Stores.FindAsync(id);
+            if (store == null) return NotFoundStore();
+
+            var existing = await _db.StoreFollows.FirstOrDefaultAsync(sf => sf.UserId == userId && sf.StoreId == id);
+            if (existing != null)
+            {
+                _db.StoreFollows.Remove(existing);
+                await _db.SaveChangesAsync();
+                return Ok(new { status = "success", followed = false, detail = "تم إلغاء المتابعة بنجاح" });
             }
 
-            var followersCount = await _db.StoreFollows.CountAsync(sf => sf.StoreId == store.Id);
-            var productsCount = await _db.Products.CountAsync(p => p.StoreId == store.Id);
+            _db.StoreFollows.Add(new StoreFollow { UserId = userId, StoreId = id });
+            await _db.SaveChangesAsync();
+            return Ok(new { status = "success", followed = true, detail = "تمت المتابعة بنجاح" });
+        }
 
-            var response = new StoreResponseDto
+        // ─────────────────────────────────────────────────────────────
+        //  Helpers
+        // ─────────────────────────────────────────────────────────────
+
+        private static StoreResponseDto MapStore(Store store, int followers, int products, double distanceKm) =>
+            new()
             {
                 Id = store.Id,
                 Name = store.Name,
@@ -161,191 +391,38 @@ namespace Shoofha.WebApi.Controllers
                 IsFeatured = store.IsFeatured,
                 VerificationStatus = store.VerificationStatus,
                 IsVerified = store.VerificationStatus == "approved",
-                DistanceKm = 0.0,
-                FollowersCount = followersCount,
-                ProductsCount = productsCount,
+                DistanceKm = distanceKm,
+                FollowersCount = followers,
+                ProductsCount = products,
                 CreatedAt = store.CreatedAt
             };
 
-            return Ok(response);
-        }
-
-        [Authorize]
-        [HttpPost]
-        public async Task<IActionResult> CreateStore([FromBody] StoreCreateDto req)
+        private static async Task<Dictionary<string, int>> CountByStoreAsync<T>(
+            IQueryable<T> source, System.Linq.Expressions.Expression<Func<T, string>> keySelector)
         {
-            var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            if (string.IsNullOrEmpty(userId))
-            {
-                return Unauthorized();
-            }
-
-            var user = await _db.Users.FindAsync(userId);
-            if (user == null)
-            {
-                return Unauthorized();
-            }
-
-            // Check if user already owns a store
-            var existingStore = await _db.Stores.AnyAsync(s => s.OwnerId == userId);
-            if (existingStore)
-            {
-                return BadRequest(new { detail = "لديك متجر مسجل بالفعل" });
-            }
-
-            var slug = Slugify(req.Name);
-            if (string.IsNullOrWhiteSpace(slug))
-            {
-                slug = "store-" + Guid.NewGuid().ToString().Substring(0, 8);
-            }
-            var slugExists = await _db.Stores.AnyAsync(s => s.Slug == slug);
-            if (slugExists)
-            {
-                slug = $"{slug}-{Guid.NewGuid().ToString().Substring(0, 5)}";
-            }
-
-            var store = new Store
-            {
-                OwnerId = userId,
-                Owner = user,
-                Name = req.Name,
-                Slug = slug,
-                Description = req.Description,
-                Category = req.Category,
-                Phone = req.Phone,
-                Latitude = req.Latitude,
-                Longitude = req.Longitude,
-                VerificationStatus = "draft",
-                IsActive = true
-            };
-
-            // Grant merchant role to owner if they aren't admin
-            if (user.Role == "user")
-            {
-                user.Role = "merchant";
-            }
-
-            _db.Stores.Add(store);
-            await _db.SaveChangesAsync();
-
-            // Clear general store caches
-            await _cache.RemoveAsync("stores_list_*");
-
-            return StatusCode(201, store);
+            return await source
+                .GroupBy(keySelector)
+                .Select(g => new { StoreId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.StoreId, x => x.Count);
         }
 
-        [Authorize]
-        [HttpPut("{id}")]
-        public async Task<IActionResult> UpdateStore(string id, [FromBody] StoreUpdateDto req)
-        {
-            var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            var store = await _db.Stores.FirstOrDefaultAsync(s => s.Id == id);
-            
-            if (store == null)
-            {
-                return NotFound(new { detail = "المتجر غير موجود" });
-            }
+        private string? CurrentUserId() => User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        private bool IsAdmin() => User.FindFirst(ClaimTypes.Role)?.Value == "admin";
+        private IActionResult NotFoundStore() =>
+            NotFound(new { code = "STORE_NOT_FOUND", message = "المتجر غير موجود", detail = "المتجر غير موجود" });
+        private IActionResult Error(int status, string code, string message) =>
+            StatusCode(status, new { code, message, detail = message, errors = new { } });
 
-            if (store.OwnerId != userId && User.FindFirst(ClaimTypes.Role)?.Value != "admin")
-            {
-                return Forbid();
-            }
-
-            store.Description = req.Description ?? store.Description;
-            store.Phone = req.Phone ?? store.Phone;
-            store.LogoUrl = req.LogoUrl ?? store.LogoUrl;
-            store.CoverUrl = req.CoverUrl ?? store.CoverUrl;
-            store.Latitude = req.Latitude ?? store.Latitude;
-            store.Longitude = req.Longitude ?? store.Longitude;
-
-            await _db.SaveChangesAsync();
-
-            return Ok(store);
-        }
-
-        [Authorize]
-        [HttpPost("{id}/follow")]
-        public async Task<IActionResult> FollowStore(string id)
-        {
-            var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            if (string.IsNullOrEmpty(userId)) return Unauthorized();
-
-            var store = await _db.Stores.FindAsync(id);
-            if (store == null)
-            {
-                return NotFound(new { detail = "المتجر غير موجود" });
-            }
-
-            var existing = await _db.StoreFollows.FirstOrDefaultAsync(sf => sf.UserId == userId && sf.StoreId == id);
-            if (existing != null)
-            {
-                _db.StoreFollows.Remove(existing);
-                await _db.SaveChangesAsync();
-                return Ok(new { status = "success", followed = false, detail = "تم إلغاء المتابعة بنجاح" });
-            }
-
-            var follow = new StoreFollow
-            {
-                UserId = userId,
-                StoreId = id
-            };
-
-            _db.StoreFollows.Add(follow);
-            await _db.SaveChangesAsync();
-
-            return Ok(new { status = "success", followed = true, detail = "تمت المتابعة بنجاح" });
-        }
-
-        [Authorize]
-        [HttpPost("{id}/verify")]
-        public async Task<IActionResult> SubmitVerification(string id, [FromBody] VerificationSubmitDto req)
-        {
-            var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            var store = await _db.Stores.FirstOrDefaultAsync(s => s.Id == id);
-
-            if (store == null)
-            {
-                return NotFound(new { detail = "المتجر غير موجود" });
-            }
-
-            if (store.OwnerId != userId)
-            {
-                return Forbid();
-            }
-
-            store.CommercialRegisterUrl = req.CommercialRegisterUrl;
-            store.NationalIdUrl = req.NationalIdUrl;
-            store.Iban = req.Iban;
-            store.IbanHolderName = req.IbanHolderName;
-            store.VerificationStatus = "pending";
-            store.SubmittedAt = DateTime.UtcNow;
-
-            await _db.SaveChangesAsync();
-
-            return Ok(new { status = "success", verification_status = "pending", detail = "تم تقديم المستندات للمراجعة بنجاح" });
-        }
-
-        // --- Helper Calculations ---
         private double CalculateDistance(double lat1, double lon1, double lat2, double lon2)
         {
-            var r = 6371; // Earth radius in km
+            const double r = 6371;
             var dLat = ToRadians(lat2 - lat1);
             var dLon = ToRadians(lon2 - lon1);
             var a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
                     Math.Cos(ToRadians(lat1)) * Math.Cos(ToRadians(lat2)) *
                     Math.Sin(dLon / 2) * Math.Sin(dLon / 2);
-            var c = 2 * Math.Asin(Math.Sqrt(a));
-            return r * c;
+            return r * (2 * Math.Asin(Math.Sqrt(a)));
         }
-
         private double ToRadians(double val) => (Math.PI / 180) * val;
-
-        private string Slugify(string text)
-        {
-            text = text.ToLower().Trim();
-            text = Regex.Replace(text, @"[^\w\s-]", "");
-            text = Regex.Replace(text, @"[\s_]+", "-");
-            return Regex.Replace(text, @"-+", "-").Trim('-');
-        }
     }
 }

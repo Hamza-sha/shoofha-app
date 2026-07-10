@@ -37,6 +37,23 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
 var redisUrl = builder.Configuration["Redis:Url"] ?? "localhost:6379";
 var jwtSecretKey = builder.Configuration["JWT:SecretKey"] ?? "super_secret_jwt_key_at_least_32_characters_long";
 
+// --- Fail fast in Production if critical secrets are missing/weak ---
+if (builder.Environment.IsProduction())
+{
+    if (string.IsNullOrWhiteSpace(builder.Configuration["JWT:SecretKey"])
+        || jwtSecretKey.Length < 32
+        || jwtSecretKey == "super_secret_jwt_key_at_least_32_characters_long")
+    {
+        throw new InvalidOperationException(
+            "JWT:SecretKey must be set to a strong (>=32 char) secret via environment/secret store in Production.");
+    }
+    if (string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("DefaultConnection")))
+    {
+        throw new InvalidOperationException(
+            "ConnectionStrings:DefaultConnection must be provided in Production.");
+    }
+}
+
 // --- Entity Framework Core (PostgreSQL) ---
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseNpgsql(connectionString, b => b.MigrationsAssembly("Shoofha.WebApi")));
@@ -55,6 +72,8 @@ builder.Services.AddScoped<IAnalyticsService, AnalyticsService>();
 builder.Services.AddScoped<IRecommendationService, RecommendationService>();
 builder.Services.AddScoped<IAIService, AIService>();
 builder.Services.AddScoped<IFashionDnaService, FashionDnaService>();
+builder.Services.AddScoped<IOtpSender, DevLogOtpSender>();
+builder.Services.AddScoped<IExternalTokenVerifier, ExternalTokenVerifier>();
 builder.Services.AddHttpClient();
 builder.Services.AddSignalR();
 
@@ -93,6 +112,8 @@ builder.Services.AddAuthentication(options =>
 // --- Rate Limiting ---
 builder.Services.AddRateLimiter(options =>
 {
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
         RateLimitPartition.GetFixedWindowLimiter(
             partitionKey: context.User.Identity?.Name ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
@@ -100,6 +121,19 @@ builder.Services.AddRateLimiter(options =>
             {
                 AutoReplenishment = true,
                 PermitLimit = 100,
+                QueueLimit = 0,
+                Window = TimeSpan.FromMinutes(1)
+            }));
+
+    // Stricter policy for auth endpoints (brute-force / OTP abuse protection).
+    // Partitioned by client IP so one attacker can't exhaust everyone.
+    options.AddPolicy("auth", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                AutoReplenishment = true,
+                PermitLimit = 15,
                 QueueLimit = 0,
                 Window = TimeSpan.FromMinutes(1)
             }));
@@ -195,10 +229,27 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseRouting();
-app.UseCors(policy => policy
-    .AllowAnyOrigin()
-    .AllowAnyMethod()
-    .AllowAnyHeader());
+
+// CORS: permissive in Development; in other environments restrict to the
+// configured origin allow-list. (Native mobile clients don't send an Origin
+// header, so they are unaffected either way — this protects browser callers,
+// Swagger and any admin web surface.)
+if (app.Environment.IsDevelopment())
+{
+    app.UseCors(policy => policy.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader());
+}
+else
+{
+    var allowedOrigins = (builder.Configuration["Cors:AllowedOrigins"] ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    app.UseCors(policy =>
+    {
+        if (allowedOrigins.Length > 0)
+            policy.WithOrigins(allowedOrigins).AllowAnyMethod().AllowAnyHeader().AllowCredentials();
+        else
+            policy.AllowAnyMethod().AllowAnyHeader(); // no cross-origin browser access
+    });
+}
 
 app.UseAuthentication();
 app.UseAuthorization();
@@ -206,7 +257,7 @@ app.UseRateLimiter();
 
 app.UseHangfireDashboard("/hangfire", new DashboardOptions
 {
-    Authorization = new[] { new HangfireAdminAuthorizationFilter() }
+    Authorization = new[] { new HangfireAdminAuthorizationFilter(app.Environment.IsDevelopment()) }
 });
 
 app.MapControllers();
@@ -219,11 +270,17 @@ app.Run();
 
 public class HangfireAdminAuthorizationFilter : Hangfire.Dashboard.IDashboardAuthorizationFilter
 {
+    private readonly bool _isDevelopment;
+    public HangfireAdminAuthorizationFilter(bool isDevelopment) => _isDevelopment = isDevelopment;
+
     public bool Authorize(Hangfire.Dashboard.DashboardContext context)
     {
+        // Development: open for local debugging. Otherwise require an
+        // authenticated admin — the previous Host=="localhost" check was
+        // trivially spoofable via a forged Host header.
+        if (_isDevelopment) return true;
         var httpContext = context.GetHttpContext();
-        var userRole = httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
-        return httpContext.Request.Host.Host == "localhost" || userRole == "admin";
+        return httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value == "admin";
     }
 }
 

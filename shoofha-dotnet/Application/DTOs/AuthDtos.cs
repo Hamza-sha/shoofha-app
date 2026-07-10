@@ -46,4 +46,42 @@ namespace Shoofha.Application.DTOs
         public string Code { get; set; } = null!;
         public string Identifier => (!string.IsNullOrEmpty(Email) ? Email : Phone) ?? "";
     }
+
+    /// <summary>
+    /// Password reset via OTP. Flutter (forgot → reset flow) sends the OTP it
+    /// received plus the new password; there is no separate verify-otp call
+    /// on this path, so the reset endpoint validates and consumes the code.
+    /// </summary>
+    public class ResetPasswordRequestDto
+    {
+        public string? Email { get; set; }
+        public string? Phone { get; set; }
+        public string Code { get; set; } = null!;
+        public string NewPassword { get; set; } = null!;
+        public string Identifier => (!string.IsNullOrEmpty(Email) ? Email : Phone) ?? "";
+    }
+
+    public class LogoutRequestDto
+    {
+        public string RefreshToken { get; set; } = null!;
+    }
+
+    public class UpdateFcmTokenRequestDto
+    {
+        public string FcmToken { get; set; } = null!;
+    }
+
+    public class GoogleAuthRequestDto
+    {
+        public string IdToken { get; set; } = null!;
+        public string? Email { get; set; }
+        public string? Name { get; set; }
+        public string? PhotoUrl { get; set; }
+    }
+
+    public class FirebaseVerifyRequestDto
+    {
+        public string IdToken { get; set; } = null!;
+        public string? Phone { get; set; }
+    }
 }

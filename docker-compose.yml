@@ -6,9 +6,9 @@ services:
     container_name: shoofha_postgres
     restart: always
     environment:
-      POSTGRES_USER: shoofha_user
-      POSTGRES_PASSWORD: shoofha_secure_password_2026
-      POSTGRES_DB: shoofha_db
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set in .env}
     ports:
       - "5432:5432"
     volumes:
@@ -42,13 +42,17 @@ services:
     ports:
       - "8080:8080"
     environment:
-      - ASPNETCORE_ENVIRONMENT=Development
-      - ConnectionStrings__DefaultConnection=Host=db;Database=shoofha_db;Username=shoofha_user;Password=shoofha_secure_password_2026
+      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Development}
+      - ConnectionStrings__DefaultConnection=Host=db;Database=${POSTGRES_DB:?set in .env};Username=${POSTGRES_USER:?set in .env};Password=${POSTGRES_PASSWORD:?set in .env}
       - Redis__Url=redis:6379
-      - JWT__SecretKey=super_secret_jwt_key_at_least_32_characters_long_for_shoofha_2_0_prod
-      - JWT__Issuer=Shoofha
-      - JWT__Audience=ShoofhaUsers
+      - JWT__SecretKey=${JWT_SECRET_KEY:?set a strong 32+ char secret in .env}
+      - JWT__Issuer=${JWT_ISSUER:-Shoofha}
+      - JWT__Audience=${JWT_AUDIENCE:-ShoofhaUsers}
+      - JWT__AccessExpiryMinutes=${JWT_ACCESS_EXPIRY_MINUTES:-60}
       - AIService__Url=http://ai-service:8000
+      - Cors__AllowedOrigins=${CORS_ALLOWED_ORIGINS:-}
+      - Stripe__SecretKey=${STRIPE_SECRET_KEY:-}
+      - Firebase__ProjectId=${FIREBASE_PROJECT_ID:-shoofha-d4705}
     depends_on:
       db:
         condition: service_healthy
@@ -64,11 +68,12 @@ services:
     ports:
       - "8001:8000"
     environment:
-      - DATABASE_URL=postgresql+asyncpg://shoofha_user:shoofha_secure_password_2026@db:5432/shoofha_db
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:?set in .env}:${POSTGRES_PASSWORD:?set in .env}@db:5432/${POSTGRES_DB:?set in .env}
       - REDIS_URL=redis://redis:6379/0
-      - DEBUG=True
-      - ADMIN_EMAIL=admin@shoofha.com
-      - ADMIN_PASSWORD=Admin@123456
+      - DEBUG=${AI_DEBUG:-False}
+      - ADMIN_EMAIL=${ADMIN_EMAIL:?set in .env}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:?set in .env}
+      - SECRET_KEY=${JWT_SECRET_KEY:?set in .env}
     depends_on:
       db:
         condition: service_healthy
@@ -91,7 +96,7 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?set in .env}
     depends_on:
       - prometheus
 

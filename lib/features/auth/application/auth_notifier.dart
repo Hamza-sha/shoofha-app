@@ -379,6 +379,16 @@ class AuthNotifier extends ChangeNotifier {
     // signup can't leave a half-authenticated session around.
     _pendingAccessToken = null;
     _pendingRefreshToken = null;
+
+    // Revoke the refresh token server-side BEFORE clearing local storage.
+    // Best-effort: a network failure here must not block logout.
+    try {
+      final refresh = await ApiClient.getRefreshToken();
+      if (refresh != null && refresh.isNotEmpty) {
+        await AuthApi.logout(refresh);
+      }
+    } catch (_) {}
+
     await ApiClient.clearTokens();
     
     // Also sign out from Google if they used it

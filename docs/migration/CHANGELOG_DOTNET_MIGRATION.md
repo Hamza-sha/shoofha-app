@@ -1,0 +1,57 @@
+# Changelog — .NET Production Migration
+
+## Phase 0 / 1 — Discovery & protection
+- Created branch `claude/dotnet-production-migration` from master `4f475b7`.
+- Snapshot commit `7fc4704` preserving all uncommitted user work.
+- Authored `docs/migration/`: CURRENT_ARCHITECTURE, API_PARITY_MATRIX, SECURITY_BLOCKERS, MIGRATION_PLAN, TEST_MATRIX, this changelog.
+
+## Sprint 1 — Secure Auth + Users + Merchant Store foundation
+
+### Security (Phase 3)
+- OTP: `code` removed from `send-otp` response entirely; delivered via
+  `IOtpSender` (`DevLogOtpSender` logs to console in Development only). Added
+  60s resend cooldown, 5-attempt lockout, OTP consumed on success, 5-min TTL.
+- Added a stricter `auth` rate-limit policy (15/min/IP) on `AuthController`.
+- Externalized ALL docker-compose secrets to `.env` (`${VAR:?}` = required);
+  added `.env.example`. Verified compose fails fast when secrets are absent.
+- .NET fails fast in Production if `JWT:SecretKey` is weak/missing or the DB
+  connection is unset. Access-token lifetime lowered 24h → 60min.
+- CORS `AllowAnyOrigin` restricted to a configured allow-list outside Development.
+- Hangfire dashboard now requires the admin role outside Development (removed the
+  spoofable `Host == localhost` bypass).
+- `POST/PUT /stores` now return DTOs (no EF cycle, no `PasswordHash`/`FcmToken` leak).
+- Removed the plaintext-password debug print from Flutter `auth_api.signup`.
+
+### Endpoints added / fixed
+- Auth: `POST /auth/logout` (revokes refresh token), `POST /auth/update-fcm-token`,
+  `POST /auth/reset-password`, `POST /auth/google` (real Google ID-token
+  verification), `POST /auth/firebase-verify` (real Firebase ID-token
+  verification). `refresh` now rotates via the shared token issuer.
+- Users: `GET /users/me` (safe DTO with role/verification/has_store),
+  `PUT /users/me/interests`.
+- Stores: `GET /stores/me/store`, `/me/following`, `/me/verification`,
+  `POST /me/verification/submit`, `GET /me/analytics`; `POST /stores` fixed
+  (DTO + role promotion + Arabic slug fallback); `GET /stores` query params now
+  bind `per_page`/`lat`/`lng` (distance + page size were silently wrong).
+
+### Flutter contract repairs
+- `logOut()` revokes the refresh token via `/auth/logout` before clearing storage.
+- After store creation, `refreshFromBackend()` pulls the merchant role promotion
+  so router/shell reflect merchant status immediately.
+
+### Verification
+- `dotnet build` (net8.0): succeeded, 0 warnings / 0 errors.
+- `dotnet test`: 17/17 passed (slug, OTP no-echo, OTP lockout, OTP cooldown,
+  OTP consume+verify, signup DTO, users/me authz + safe DTO, store create/dup/
+  slug, update-by-non-owner forbidden, interests persist).
+- `flutter analyze` on the 4 changed Dart files: 0 errors (pre-existing
+  `avoid_print` infos elsewhere untouched; the password-leaking one removed).
+- `docker compose config`: parses with env; fails fast without required secrets.
+
+### Not verified in this environment (stated honestly)
+- No local Postgres/Redis/Docker run of the API (HTTP integration + live device
+  flows deferred to CI/Docker). Controller tests use EF InMemory + fake Redis.
+- Google/Firebase verifiers compile and are wired but were not exercised with a
+  live provider token (no real token available here) — built, not runtime-verified.
+
+Sprint 1 commit hash: (appended by the commit that lands this file)

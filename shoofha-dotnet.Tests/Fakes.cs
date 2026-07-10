@@ -1,0 +1,87 @@
+using System;
+using System.Collections.Concurrent;
+using System.IO;
+using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Shoofha.Application.Interfaces;
+using Shoofha.Infrastructure.Data;
+
+namespace Shoofha.Tests
+{
+    /// <summary>In-memory stand-in for Redis. No expiry enforcement — fine for
+    /// logic tests (OTP attempt counting, refresh-token presence/absence).</summary>
+    public class FakeRedisCache : IRedisCacheService
+    {
+        public readonly ConcurrentDictionary<string, object?> Store = new();
+
+        public Task<T?> GetAsync<T>(string key)
+        {
+            if (Store.TryGetValue(key, out var v) && v is T t) return Task.FromResult<T?>(t);
+            return Task.FromResult<T?>(default);
+        }
+
+        public Task SetAsync<T>(string key, T value, TimeSpan? expiration = null)
+        {
+            Store[key] = value;
+            return Task.CompletedTask;
+        }
+
+        public Task RemoveAsync(string key)
+        {
+            Store.TryRemove(key, out _);
+            return Task.CompletedTask;
+        }
+    }
+
+    public class CapturingOtpSender : IOtpSender
+    {
+        public string? LastIdentifier;
+        public string? LastCode;
+        public Task<string> SendAsync(string identifier, string code)
+        {
+            LastIdentifier = identifier;
+            LastCode = code;
+            return Task.FromResult("dev_log");
+        }
+    }
+
+    public class NullExternalVerifier : IExternalTokenVerifier
+    {
+        public ExternalIdentity? Google;
+        public ExternalIdentity? Firebase;
+        public Task<ExternalIdentity?> VerifyGoogleAsync(string idToken) => Task.FromResult(Google);
+        public Task<ExternalIdentity?> VerifyFirebaseAsync(string idToken) => Task.FromResult(Firebase);
+    }
+
+    public class FakeStorage : IStorageService
+    {
+        public Task<string> UploadFileAsync(Stream fileStream, string fileName, string contentType)
+            => Task.FromResult($"/uploads/{fileName}");
+        public Task DeleteFileAsync(string fileUrl) => Task.CompletedTask;
+    }
+
+    public static class TestDb
+    {
+        public static ApplicationDbContext New()
+        {
+            var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+                .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
+                .Options;
+            return new ApplicationDbContext(options);
+        }
+    }
+
+    public static class TestConfig
+    {
+        public static IConfiguration Jwt() => new ConfigurationBuilder()
+            .AddInMemoryCollection(new System.Collections.Generic.Dictionary<string, string?>
+            {
+                ["JWT:SecretKey"] = "test_secret_key_at_least_32_characters_long_xyz",
+                ["JWT:Issuer"] = "Shoofha",
+                ["JWT:Audience"] = "ShoofhaUsers",
+                ["JWT:AccessExpiryMinutes"] = "60"
+            })
+            .Build();
+    }
+}

@@ -40,7 +40,7 @@ namespace Shoofha.Infrastructure.Services
             var tokenDescriptor = new SecurityTokenDescriptor
             {
                 Subject = new ClaimsIdentity(claims),
-                Expires = DateTime.UtcNow.AddMinutes(double.Parse(_config["JWT:AccessExpiryMinutes"] ?? "1440")), // 24 hours
+                Expires = DateTime.UtcNow.AddMinutes(double.Parse(_config["JWT:AccessExpiryMinutes"] ?? "60")), // 60 min; refresh flow handles renewal
                 Issuer = _config["JWT:Issuer"] ?? "Shoofha",
                 Audience = _config["JWT:Audience"] ?? "ShoofhaUsers",
                 SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature)

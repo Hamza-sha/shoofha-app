@@ -13,10 +13,7 @@ class AuthApi {
       if (phone != null && phone.isNotEmpty) 'phone': phone,
       if (email != null && email.isNotEmpty) 'email': email,
     };
-    assert(() {
-      print('Signup request payload: $payload');
-      return true;
-    }());
+    // NOTE: never log `payload` — it contains the plaintext password.
     return ApiClient.post('/auth/signup', body: payload, auth: false);
   }
 
@@ -108,6 +105,13 @@ class AuthApi {
 
   static Future<Map<String, dynamic>> getMe() async {
     return ApiClient.get('/users/me');
+  }
+
+  /// Revoke the refresh token server-side so a logged-out session can't be
+  /// resurrected within its 30-day window. Best-effort — the caller clears
+  /// local tokens regardless of the outcome.
+  static Future<Map<String, dynamic>> logout(String refreshToken) async {
+    return ApiClient.post('/auth/logout', body: {'refresh_token': refreshToken});
   }
 
   static Future<Map<String, dynamic>> updateFcmToken(String token) async {
