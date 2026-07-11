@@ -11,6 +11,8 @@ namespace Shoofha.Infrastructure.Data
         }
 
         public DbSet<User> Users { get; set; } = null!;
+        public DbSet<Account> Accounts { get; set; } = null!;
+        public DbSet<AccountMember> AccountMembers { get; set; } = null!;
         public DbSet<Store> Stores { get; set; } = null!;
         public DbSet<StoreFollow> StoreFollows { get; set; } = null!;
         public DbSet<Product> Products { get; set; } = null!;
@@ -45,11 +47,38 @@ namespace Shoofha.Infrastructure.Data
                 entity.HasIndex(u => u.Email).IsUnique();
             });
 
+            // Account Configurations
+            modelBuilder.Entity<Account>(entity =>
+            {
+                entity.HasIndex(a => a.Username).IsUnique();
+                entity.HasIndex(a => a.AccountType);
+            });
+
+            // AccountMember Configurations
+            modelBuilder.Entity<AccountMember>(entity =>
+            {
+                // One membership row per (account,user).
+                entity.HasIndex(am => new { am.AccountId, am.UserId }).IsUnique();
+                entity.HasIndex(am => new { am.UserId, am.Status });   // "list my accounts"
+                entity.HasIndex(am => new { am.AccountId, am.Status }); // "list members"
+
+                entity.HasOne(am => am.Account)
+                    .WithMany(a => a.Members)
+                    .HasForeignKey(am => am.AccountId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(am => am.User)
+                    .WithMany()
+                    .HasForeignKey(am => am.UserId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
             // Store Configurations
             modelBuilder.Entity<Store>(entity =>
             {
                 entity.HasIndex(s => s.Slug).IsUnique();
-                entity.HasIndex(s => s.OwnerId).IsUnique();
+                entity.HasIndex(s => s.OwnerId).IsUnique(); // legacy one-store-per-user; dropped in a later step once AccountId is enforced
+                entity.HasIndex(s => s.AccountId);          // owning Business Account lookup (soft reference during backfill)
                 entity.HasIndex(s => s.Category);
                 
                 entity.HasOne(s => s.Owner)

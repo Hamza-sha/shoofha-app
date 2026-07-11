@@ -15,8 +15,13 @@ namespace Shoofha.Domain.Entities
         public string? Interests { get; set; } // JSON list: '["cat1", "cat2"]'
         public bool IsActive { get; set; } = true;
         public bool IsVerified { get; set; } = false;
-        public string Role { get; set; } = "user"; // user, merchant, admin
+        public string Role { get; set; } = "user"; // user, merchant, admin (back-compat; authz migrating to AccountMember)
         public string? FcmToken { get; set; }
+
+        /// <summary>The user's currently-active Account, persisted for cross-device
+        /// continuity. Nullable during multi-account migration/backfill.</summary>
+        public string? LastActiveAccountId { get; set; }
+
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
         public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 

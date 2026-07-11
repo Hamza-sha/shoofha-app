@@ -1,17 +1,40 @@
-# HANDOFF — Current State (Checkpoint B0 complete)
+# HANDOFF — Current State (Checkpoint B1 complete)
 
 _Last updated: 2026-07-11. Keep this file current after every milestone._
 
-## Branch & commits (CORRECTED)
+## Branch & commits
 - Branch: `claude/dotnet-production-migration`
-- **Actual HEAD before B0 commit: `df8d78f`** (Phase A docs). The Phase A report
-  mis-stated HEAD as `28f84a1`; `df8d78f` was committed after it and is the real Phase A tip.
-- **Checkpoint B0 commit: `7026cfa`** ← current HEAD / latest safe checkpoint (build-green,
-  DB migrated, tests 17/17). (This doc's own hash line was updated in a tiny follow-up commit.)
-- Sprint 1 runtime fix (R2 lazy init): `28f84a1`
-- Sprint 1 foundation: `2c331b5`
-- Pre-migration snapshot of all prior user work: `7fc4704`
-- Base master: `4f475b7`
+- **Checkpoint B1 commit: appended by the commit landing this update (see git log) — current HEAD / latest safe checkpoint.**
+- Checkpoint B0 (EF migrations baseline): `7026cfa` (+ `537b236` handoff)
+- Sprint 1 runtime fix (R2 lazy init): `28f84a1` · Sprint 1 foundation: `2c331b5`
+- Phase A docs: `df8d78f` · Snapshot of original user work: `7fc4704` · Base master: `4f475b7`
+
+## AI feature track — DESIGN ONLY, gated behind B1+B2
+All 8 approved corrections are documented in `docs/platform/AI_*.md` (ARCHITECTURE, OWNERSHIP_MATRIX,
+MEASUREMENT_MODES, PRODUCT_READINESS, ROOM_COMPATIBILITY, MEDIA_LIFECYCLE, TRYON_BENCHMARK).
+No AI code exists. AI Checkpoint 1 (secure media foundation) starts only after B2 passes.
+
+## Checkpoint B1 — Accounts + additive migration + backfill (DONE, verified)
+- Entities: `Account`, `AccountMember` (Domain/Entities/Account.cs). Nullable `Store.AccountId`
+  and `User.LastActiveAccountId` added as **soft references** (no FK constraints) to keep the
+  migration additive and avoid backfill ordering issues. `Store.OwnerId` unique index KEPT
+  (dropped only later once authz uses AccountContext).
+- Migration `20260711174432_AddAccounts`: 2 CreateTable + 2 AddColumn, **0 drops** in Up().
+- Backfill: idempotent `AccountBackfillService` — personal Owner account per user; business
+  account per store (owner member + `Store.AccountId` set); unique/reserved-safe usernames. Runs
+  at startup after Migrate() only when `IsBackfillNeeded()`.
+- Verified: empty-DB migration apply (both migrations); **clone test via a throwaway container of
+  the real B1 image** → AddAccounts applied + 6 personal/2 business backfilled, data unchanged,
+  all integrity checks 0-violations, idempotent re-run created nothing.
+- **Real DB**: recreated commerce-api (B1 image) → AddAccounts applied + 7 personal/3 business
+  created; 0 users missing personal acct, 0 stores unlinked, 10/10 unique usernames; runtime
+  healthy (signup/users/me 200, create store 201). Throwaway test DBs dropped; real DB never reset.
+- Tests: **22/22** (17 prior + 5 backfill).
+
+## KNOWN B1 BOUNDARY (feeds B2)
+New signups AFTER the backfill do not get a Personal Account until the next startup backfill run.
+**B2 must wire personal-account creation into the signup path / account API** so every new user
+has an account immediately. Expected — B1 scope is "backfill existing".
 
 ## Checkpoint B0 — EnsureCreated → EF migrations (DONE, verified)
 - **DB is shared by two backends**: 46 tables — PascalCase (.NET/EnsureCreated) + snake_case
@@ -63,8 +86,10 @@ Multi-account + capability-based commerce. See sibling docs:
 - None. No half-applied migrations. Build is green. Safe to stop here.
 
 ## Migrations created
-- `20260711171408_InitialBaseline` — baseline matching the existing .NET schema. Applied to
-  fresh DBs via `Migrate()`; recorded (not re-run) on the existing DB. Next: `AddAccounts` (B1).
+- `20260711171408_InitialBaseline` — baseline matching the pre-existing .NET schema (recorded, not
+  re-run, on the existing DB).
+- `20260711174432_AddAccounts` — additive: Accounts, AccountMembers, Store.AccountId,
+  User.LastActiveAccountId. Applied to the real DB. Next migration: B2/B3 as needed.
 
 ## Commands to reproduce current state
 ```
@@ -82,15 +107,15 @@ cd shoofha-dotnet.Tests && dotnet test        # 17/17
 - `EnsureCreated` → migrations conversion required before Phase B schema changes.
 - Firestore open chat rules, payments, reels feed still pending (Sprints 2–4 of old plan, now folded into new roadmap).
 
-## EXACT next task — Checkpoint B1
-1. Add `Account`, `AccountMember` entities (see MULTI_ACCOUNT_ARCHITECTURE) + `Store.AccountId`
-   (nullable), `User.LastActiveAccountId` (nullable). 2. `dotnet ef migrations add AddAccounts`
-   (additive only — inspect for 0 drops). 3. Idempotent backfill: Personal Owner account per
-   User; Business account per Store (Owner member, set `Store.AccountId`), no duplicates.
-   4. Verify on clone before real DB; verify row counts + no data loss. 5. Tests + commit + report.
-Acceptance (B1): every User has a Personal Owner account; every Store linked to one Business
-account (no dup); `Store.AccountId` populated; migration reversible; 17 tests still green;
-backfill idempotent (re-run = no-op).
+## EXACT next task — Checkpoint B2 (after approval)
+1. `IAccountContext` + `AccountScopedAttribute` validating `X-Shoofha-Account-Id` against active
+   membership (403 on spoof/non-member). 2. Wire personal-account creation into signup (close the
+   B1 boundary above). 3. `AccountsController` (list/active/create/get/update/members) + DTOs +
+   permission matrix (owner/admin/manager/staff/viewer). 4. Persist `LastActiveAccountId` via
+   `PUT /accounts/active`. 5. Security + isolation tests (foreign account id rejected, cross-account
+   read blocked, revoked membership, role gates). 6. Commit + report. Do NOT start B3/B4 or AI work.
+Acceptance (B2): account switch without logout; foreign/spoofed account id → 403; every new signup
+gets a personal account; role permissions enforced server-side; isolation tests pass; 22 tests green.
 
 ## Safe rollback
 - Code: `git reset --hard <B0 commit>` (build-green, DB already migrated) or `2c331b5` (Sprint 1).

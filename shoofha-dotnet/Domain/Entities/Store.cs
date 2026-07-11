@@ -6,7 +6,15 @@ namespace Shoofha.Domain.Entities
     public class Store
     {
         public string Id { get; set; } = Guid.NewGuid().ToString();
+
+        /// <summary>Legacy created-by / owner (kept for back-compat + migration safety).
+        /// Authorization is migrating to the owning Business Account's membership.</summary>
         public string OwnerId { get; set; } = null!;
+
+        /// <summary>The owning Business <see cref="Account"/>. Nullable during the
+        /// multi-account backfill; becomes required + unique in a later step once every
+        /// Store is linked (see docs/platform/DATA_MIGRATION_PLAN).</summary>
+        public string? AccountId { get; set; }
         public string Name { get; set; } = null!;
         public string Slug { get; set; } = null!;
         public string? Description { get; set; }

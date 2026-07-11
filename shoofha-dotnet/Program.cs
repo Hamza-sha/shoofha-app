@@ -74,6 +74,7 @@ builder.Services.AddScoped<IAIService, AIService>();
 builder.Services.AddScoped<IFashionDnaService, FashionDnaService>();
 builder.Services.AddScoped<IOtpSender, DevLogOtpSender>();
 builder.Services.AddScoped<IExternalTokenVerifier, ExternalTokenVerifier>();
+builder.Services.AddScoped<AccountBackfillService>();
 builder.Services.AddHttpClient();
 builder.Services.AddSignalR();
 
@@ -198,10 +199,19 @@ using (var scope = app.Services.CreateScope())
         var context = services.GetRequiredService<ApplicationDbContext>();
         context.Database.Migrate();
         Log.Information("[OK] Database migrations applied/verified successfully.");
+
+        // Idempotent multi-account backfill (Checkpoint B1). No-op once complete.
+        var backfill = services.GetRequiredService<AccountBackfillService>();
+        if (await backfill.IsBackfillNeededAsync())
+        {
+            var (personal, business) = await backfill.RunAsync();
+            Log.Information("[OK] Account backfill: {Personal} personal, {Business} business accounts created.",
+                personal, business);
+        }
     }
     catch (Exception ex)
     {
-        Log.Error(ex, "Database migration failed.");
+        Log.Error(ex, "Database migration/backfill failed.");
         if (!app.Environment.IsDevelopment())
         {
             // Fail fast: do not start the API on an inconsistent schema.
