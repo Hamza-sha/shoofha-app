@@ -183,19 +183,30 @@ builder.Services.AddHealthChecks()
 
 var app = builder.Build();
 
-// --- Auto-apply migrations at startup ---
+// --- Apply EF Core migrations at startup ---
+// Converted from EnsureCreated() to Migrate() (Phase B0). The existing
+// database was baselined out-of-band (InitialBaseline recorded in
+// __EFMigrationsHistory without re-running its Up()), so Migrate() is a no-op
+// there and applies only NEW migrations going forward. A migration failure in
+// a non-Development environment aborts startup — we must never serve traffic
+// against a half-migrated schema.
 using (var scope = app.Services.CreateScope())
 {
     var services = scope.ServiceProvider;
     try
     {
         var context = services.GetRequiredService<ApplicationDbContext>();
-        context.Database.EnsureCreated();
-        Log.Information("[OK] Database schema initialized/verified successfully.");
+        context.Database.Migrate();
+        Log.Information("[OK] Database migrations applied/verified successfully.");
     }
     catch (Exception ex)
     {
-        Log.Error(ex, "An error occurred while migrating the database.");
+        Log.Error(ex, "Database migration failed.");
+        if (!app.Environment.IsDevelopment())
+        {
+            // Fail fast: do not start the API on an inconsistent schema.
+            throw;
+        }
     }
 }
 

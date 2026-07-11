@@ -1,13 +1,38 @@
-# HANDOFF — Current State (Phase A complete, awaiting approval for Phase B)
+# HANDOFF — Current State (Checkpoint B0 complete)
 
 _Last updated: 2026-07-11. Keep this file current after every milestone._
 
-## Branch & commits
+## Branch & commits (CORRECTED)
 - Branch: `claude/dotnet-production-migration`
-- Safe rollback point (Sprint 1): `2c331b5`
-- Sprint 1 runtime fix (R2 lazy init): `28f84a1`  ← **current HEAD / latest safe checkpoint**
+- **Actual HEAD before B0 commit: `df8d78f`** (Phase A docs). The Phase A report
+  mis-stated HEAD as `28f84a1`; `df8d78f` was committed after it and is the real Phase A tip.
+- Checkpoint B0 commit: appended by the commit that lands this update (see git log).
+- Latest safe checkpoint: the B0 commit (build-green, DB migrated, tests 17/17).
+- Sprint 1 runtime fix (R2 lazy init): `28f84a1`
+- Sprint 1 foundation: `2c331b5`
 - Pre-migration snapshot of all prior user work: `7fc4704`
 - Base master: `4f475b7`
+
+## Checkpoint B0 — EnsureCreated → EF migrations (DONE, verified)
+- **DB is shared by two backends**: 46 tables — PascalCase (.NET/EnsureCreated) + snake_case
+  (Python/FastAPI). The EF baseline manages ONLY the 23 .NET PascalCase tables; it never
+  references the Python tables.
+- Backup: `pg_dump -Fc` of `shoofha_db` → scratchpad `db_backups/shoofha_db_pre_migration_20260711_201247.dump`
+  (138 KB, sha256 `e809e9ab…`). Restore: `pg_restore -d <db> <file>`.
+- Baseline migration `20260711171408_InitialBaseline` (23 CreateTable in Up, 0 drops;
+  drops only in Down). Idempotent script: `docs/migration/sql/InitialBaseline_idempotent.sql`
+  (0 destructive ops).
+- Design-time factory added (`Infrastructure/Data/DesignTimeDbContextFactory.cs`) so
+  `dotnet ef` builds the model without booting Program.cs.
+- **Empty-DB test**: `database update` → 23 tables + history, migration recorded. PASS.
+- **Clone test**: restored backup (6 users/2 stores), marked baseline applied WITHOUT running
+  Up(); data unchanged; `has-pending-model-changes` → "No changes". PASS.
+- **Real DB**: history initialized the same tested way (data unchanged: 6 users/2 stores).
+- `Program.cs`: `EnsureCreated()` → `Migrate()` with fail-fast in non-Development.
+- Docker restart on migrated DB: "No migrations were applied. The database is already up to
+  date." API healthy; signup/users/me 200, create store 201. Tests 17/17.
+- Throwaway test DBs (`shoofha_empty_test`, `shoofha_clone_test`) dropped. Real DB never
+  reset; no `down -v` used.
 
 ## What is DONE and verified
 - **Sprint 1 (.NET auth/users/stores foundation)** — built, unit-tested (17/17),
@@ -38,8 +63,8 @@ Multi-account + capability-based commerce. See sibling docs:
 - None. No half-applied migrations. Build is green. Safe to stop here.
 
 ## Migrations created
-- None yet. **The DB still uses `EnsureCreated()` — there is no EF migrations
-  history.** Phase B step 0 must generate a baseline migration (see DATA_MIGRATION_PLAN).
+- `20260711171408_InitialBaseline` — baseline matching the existing .NET schema. Applied to
+  fresh DBs via `Migrate()`; recorded (not re-run) on the existing DB. Next: `AddAccounts` (B1).
 
 ## Commands to reproduce current state
 ```
@@ -57,17 +82,20 @@ cd shoofha-dotnet.Tests && dotnet test        # 17/17
 - `EnsureCreated` → migrations conversion required before Phase B schema changes.
 - Firestore open chat rules, payments, reels feed still pending (Sprints 2–4 of old plan, now folded into new roadmap).
 
-## EXACT next task (Phase B, after approval)
-1. Convert DB to EF migrations with a baseline that matches current schema
-   (do NOT drop tables). 2. Add `Account`, `AccountMember` entities + additive
-   migration. 3. Add `Store.AccountId`, `User.LastActiveAccountId` (nullable).
-   4. Backfill Personal Account per User (Owner) and Business Account per Store
-   (Owner, link Store.AccountId). 5. `IAccountContext` + `X-Shoofha-Account-Id`
-   validation. 6. `/accounts` API. 7. Flutter account model + switcher.
-Acceptance: one User owns ≥2 Accounts; switch without logout; stale data cleared;
-spoofed/unauthorized account id rejected; active account restored on restart;
-migration reversible; 17 existing tests still pass + new account tests pass.
+## EXACT next task — Checkpoint B1
+1. Add `Account`, `AccountMember` entities (see MULTI_ACCOUNT_ARCHITECTURE) + `Store.AccountId`
+   (nullable), `User.LastActiveAccountId` (nullable). 2. `dotnet ef migrations add AddAccounts`
+   (additive only — inspect for 0 drops). 3. Idempotent backfill: Personal Owner account per
+   User; Business account per Store (Owner member, set `Store.AccountId`), no duplicates.
+   4. Verify on clone before real DB; verify row counts + no data loss. 5. Tests + commit + report.
+Acceptance (B1): every User has a Personal Owner account; every Store linked to one Business
+account (no dup); `Store.AccountId` populated; migration reversible; 17 tests still green;
+backfill idempotent (re-run = no-op).
 
 ## Safe rollback
-`git reset --hard 28f84a1` (current HEAD) or `git reset --hard 2c331b5` (Sprint 1
-pre-runtime-fix). Snapshot `7fc4704` restores all original uncommitted user work.
+- Code: `git reset --hard <B0 commit>` (build-green, DB already migrated) or `2c331b5` (Sprint 1).
+  Snapshot `7fc4704` restores all original uncommitted user work.
+- DB: `pg_restore` the pre-migration backup (path above) into a fresh DB. To undo ONLY the
+  migration-history init on the real DB: `DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId"='20260711171408_InitialBaseline';`
+  and revert Program.cs to `EnsureCreated()` — non-destructive to data either way.
+- Backup file retained in the session scratchpad `db_backups/` (outside the repo, not committed).

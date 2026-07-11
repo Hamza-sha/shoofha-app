@@ -65,3 +65,11 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# .NET build artifacts
+shoofha-dotnet/bin/
+shoofha-dotnet/obj/
+shoofha-dotnet.Tests/bin/
+shoofha-dotnet.Tests/obj/
+**/bin/Debug/
+**/obj/Debug/
