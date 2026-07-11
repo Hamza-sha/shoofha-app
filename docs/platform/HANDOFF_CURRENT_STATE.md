@@ -6,8 +6,8 @@ _Last updated: 2026-07-11. Keep this file current after every milestone._
 - Branch: `claude/dotnet-production-migration`
 - **Actual HEAD before B0 commit: `df8d78f`** (Phase A docs). The Phase A report
   mis-stated HEAD as `28f84a1`; `df8d78f` was committed after it and is the real Phase A tip.
-- Checkpoint B0 commit: appended by the commit that lands this update (see git log).
-- Latest safe checkpoint: the B0 commit (build-green, DB migrated, tests 17/17).
+- **Checkpoint B0 commit: `7026cfa`** ← current HEAD / latest safe checkpoint (build-green,
+  DB migrated, tests 17/17). (This doc's own hash line was updated in a tiny follow-up commit.)
 - Sprint 1 runtime fix (R2 lazy init): `28f84a1`
 - Sprint 1 foundation: `2c331b5`
 - Pre-migration snapshot of all prior user work: `7fc4704`
