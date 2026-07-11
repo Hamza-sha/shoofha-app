@@ -1,0 +1,57 @@
+# Account Security Model
+
+## Threats addressed
+Multi-account introduces horizontal-privilege and data-isolation risks. Every one below
+must have an automated test (see TEST_MATRIX_V2).
+
+| # | Threat | Control |
+|---|---|---|
+| 1 | User accesses an account they don't belong to | `IAccountContext` validates active `AccountMember(status=active)`; else 403 |
+| 2 | Header spoofing (`X-Shoofha-Account-Id` of someone else's account) | Header is never trusted; membership re-checked against JWT user each request |
+| 3 | Staff performs owner-only action | Per-action `MembershipRole` gate (permission matrix below) |
+| 4 | Viewer edits business content | Viewer = read-only; write endpoints require ≥ manager |
+| 5 | Cross-account message/order/cart read | Every query filters by validated `AccountId`; resource re-checked to belong to it |
+| 6 | Merchant edits another merchant's listing/product | Ownership check: resource.Store.AccountId == context.AccountId |
+| 7 | Stale cached data after switch | Client account-scoped providers invalidated on switch; server never returns cross-account rows |
+| 8 | Revoked membership still works | Membership checked live per request (no long-lived account claim in JWT) |
+| 9 | Suspended/deleted account stays active | Context resolver rejects `Account.Status != active` |
+| 10 | Sensitive action without recent auth | Step-up: owner transfer / member removal / account deletion require re-auth token issued < N min ago |
+| 11 | Invitation replay | Invite tokens single-use, expiring, bound to invited email/phone + account |
+| 12 | Client enables capability without authority | Capability mutations require owner/admin + server validation (see BUSINESS_CAPABILITIES) |
+
+## Permission matrix (MembershipRole → action)
+| Action | Owner | Admin | Manager | Staff | Viewer |
+|---|---|---|---|---|---|
+| View account content | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Edit products/listings, media | ✓ | ✓ | ✓ | ✓ | — |
+| Manage orders / bookings (status) | ✓ | ✓ | ✓ | ✓ | — |
+| Edit business profile / capabilities | ✓ | ✓ | ✓ | — | — |
+| Invite / remove members | ✓ | ✓ | — | — | — |
+| Change member roles | ✓ | ✓ (not to owner) | — | — | — |
+| Transfer ownership | ✓ | — | — | — | — |
+| Delete / suspend account | ✓ | — | — | — | — |
+
+Owner is unique per account (the `AccountMember` with role `owner`). Admin cannot modify the
+owner. Enforced server-side; the client UI mirrors it for UX only.
+
+## Token & session rules (unchanged from Sprint 1, extended)
+- JWT authenticates the User; 60-min access, rotating refresh, revoke-on-logout.
+- The active account is **not** in the JWT — switching never needs a new token.
+- `X-Shoofha-Account-Id` is validated per request; no account claim is cached in the token.
+- Step-up re-auth uses a short-lived `auth_time` check (or a fresh password/OTP challenge)
+  for the "sensitive actions" row above.
+
+## Data-isolation contract for every account-scoped endpoint
+1. Resolve `AccountContext` (403 if invalid).
+2. Filter the root query by `AccountId` (never trust an id from the body/route alone).
+3. Re-verify any child resource chains back to that `AccountId`.
+4. Never serialize cross-account fields or another account's membership list.
+
+## Firestore / SignalR / notifications / uploads
+All real-time and side-channel surfaces must respect the same validated account context:
+- SignalR hubs: authorize by JWT user AND validate conversation/account membership per hub
+  action (fixes the existing ChatHub gap).
+- FCM: notifications are addressed to (User, Account) so a device shows the right unread
+  counts per account and never another account's content.
+- Uploads: bound to the active account; stored keys namespaced by accountId.
+- Firestore chat (if retained): rules must key on account membership, not `isSignedIn()`.

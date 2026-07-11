@@ -82,6 +82,25 @@ Docker service starts · the real user flow is verified · docs updated · focus
 - Anonymous Firebase sign-in at app boot is a security concern flagged for the
   Sprint 4 chat-architecture decision — do not build new features that depend on it.
 
+## Platform direction (approved product vision — Phase A designed 2026-07-11)
+Shoofha is a multi-account, capability-based social-commerce + local-discovery platform,
+not a single product-cart app. Two architectural principles govern all new work:
+1. **Identity ≠ Account.** `User` = credentials (JWT subject). `Account` = switchable
+   workspace (personal/business/creator). `AccountMember` = membership + role. Active
+   account is chosen per-request via the validated `X-Shoofha-Account-Id` header
+   (`IAccountContext`), never trusted from the client, never encoded in the JWT.
+2. **A Store is not always a product shop.** Each business chooses a primary archetype
+   (product_commerce | venue_experience | high_consideration | mobility_service | hybrid)
+   and enables normalized, server-validated capabilities. CTAs come from backend
+   capability/offer resolution — Flutter must never infer actions from a visual category.
+Money is `decimal`; bookings/inventory use concurrency protection; no cart CTA on non-cart
+content. Full design in `docs/platform/` (start at IMPLEMENTATION_ROADMAP + HANDOFF_CURRENT_STATE).
+Do not contradict this without an explicit owner decision. Phases implemented sequentially;
+Phase B (multi-account foundation) is next and requires converting `EnsureCreated` → EF migrations first.
+
 ## Migration docs
 See `docs/migration/`: CURRENT_ARCHITECTURE, API_PARITY_MATRIX, SECURITY_BLOCKERS,
 MIGRATION_PLAN, TEST_MATRIX, CHANGELOG_DOTNET_MIGRATION.
+See `docs/platform/`: MULTI_ACCOUNT_ARCHITECTURE, ACCOUNT_SECURITY_MODEL, BUSINESS_ARCHETYPES,
+BUSINESS_CAPABILITIES, OFFER_AND_BOOKING_MODEL, UNIFIED_FEED_CONTRACT, UX_SCREEN_SPECIFICATIONS,
+DATA_MIGRATION_PLAN, API_CONTRACT_V2, TEST_MATRIX_V2, IMPLEMENTATION_ROADMAP, HANDOFF_CURRENT_STATE.

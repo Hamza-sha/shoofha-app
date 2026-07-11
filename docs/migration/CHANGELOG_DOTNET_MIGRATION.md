@@ -54,4 +54,16 @@
 - Google/Firebase verifiers compile and are wired but were not exercised with a
   live provider token (no real token available here) — built, not runtime-verified.
 
-Sprint 1 commit hash: (appended by the commit that lands this file)
+Sprint 1 commit hash: `2c331b5`.
+
+## Phase A — Runtime verification + platform architecture (post product-vision change)
+- **Runtime verified Sprint 1 live on Docker** (Postgres+Redis+commerce-api :8080): signup,
+  send-otp (no code echo), resend cooldown 429, users/me (+401), create store (201 DTO,
+  role→merchant, Arabic slug), duplicate 400, me/store 404, me/analytics 200, list per_page/lat/lng.
+- **Fixed** `CloudflareR2StorageService` constructor 500 (lazy S3 client) — commit `28f84a1`.
+  This unblocked the whole StoresController; tests remain 17/17.
+- The old Sprint 2 (Uploads/Reels) is **superseded** by the new multi-account + capability
+  platform vision. Phase A produced `docs/platform/*` (architecture, security, archetypes,
+  capabilities, offer/booking model, unified feed, UX specs, data migration, API v2, test
+  matrix v2, roadmap, handoff). No schema changes made. Awaiting approval for Phase B.
+- Latest safe checkpoint: `28f84a1`.
