@@ -4,7 +4,7 @@ _Last updated: 2026-07-12. Keep this file current after every milestone._
 
 ## Branch & commits
 - Branch: `claude/dotnet-production-migration`
-- **Checkpoint B2B2 commit: appended by the commit landing this update (see git log) — current HEAD / latest safe checkpoint (build-green, DB migrated, tests 69/69).**
+- **Checkpoint B2B2 commit: `8d27210`** — current HEAD / latest safe checkpoint (build-green, DB migrated, tests 69/69). (Hash recorded in a tiny follow-up commit.)
 - Safety tag: `safe/b1-checkpoint` → `b3c164a`.
 - Checkpoint B2B1 (account-scoped store/product authz): `473995e` (+ `b0a55db` handoff)
 - Checkpoint B2A (signup-account + IAccountContext + AccountsController): `ea0d4fd`
