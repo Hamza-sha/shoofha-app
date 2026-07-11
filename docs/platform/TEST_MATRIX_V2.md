@@ -59,3 +59,17 @@ Status: PLANNED unless noted. Sprint 1 tests (17) remain green and must stay gre
   path — run in CI and against the local compose stack, not InMemory (InMemory ignores unique
   indexes and has no row locking).
 - Every security row must be an automated test, not manual.
+
+## B2A — implemented & passing (48/48 total)
+Unit (EF InMemory + fakes): permission matrix (owner/admin/manager/staff/viewer), username
+normalize/reserved/invalid/collision-fallback, Arabic-name fallback, context resolution
+(header/last-active/personal-fallback), foreign header 403, malformed 400, revoked 403,
+suspended 403, deleted 410, invalid last-active → personal fallback, SetActive persists,
+SetActive foreign denied, CreateAccount one-owner + invalid-type, ListAccounts no-secrets,
+signup→immediate personal account + owner membership + LastActiveAccountId, two-signup unique usernames,
+backfill (per-user/per-store/idempotent/unique/no-recreate).
+Runtime HTTP (real Docker Postgres+Redis, 18-step): signup account, create creator/business,
+list=3, switch (no new token), restart persistence, valid header 200, unknown 404, foreign 403,
+revoked 403, store owner intact, cross-user store 404/403. DB invariants: 0 orphans/dupes.
+Deferred to B2B: WebApplicationFactory end-to-end HTTP tests; member-management + account-scoped
+merchant authz tests; concurrency (username race under load).

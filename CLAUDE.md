@@ -82,6 +82,20 @@ Docker service starts · the real user flow is verified · docs updated · focus
 - Anonymous Firebase sign-in at app boot is a security concern flagged for the
   Sprint 4 chat-architecture decision — do not build new features that depend on it.
 
+## Multi-account implementation status (through B2A)
+- **Identity ≠ Account is now real.** `Account` + `AccountMember` exist; every user has a Personal
+  Owner account (created atomically at signup; backfill repairs legacy rows). `Account.NormalizedUsername`
+  is the unique key (case-insensitive). Username rules live ONLY in `UsernameGenerator` + `AccountProvisioningService`.
+- **Active account** = `X-Shoofha-Account-Id` header (request-only, never persists) → `User.LastActiveAccountId`
+  → active Personal fallback. Resolved by `AccountContextResolver` + `[RequireAccountContext]`; membership
+  validated LIVE per request (no cache) so revocation is immediate. Never store active account in a static/singleton.
+- **Permissions**: authorize via `IAccountPermissionResolver` (owner/admin/manager/staff/viewer) — never
+  ad-hoc role string checks. Backend authoritative; responses echo effective permissions.
+- **Legacy still in place (migrate in B2B, do not break):** merchant/store endpoints still authorize by
+  `Store.OwnerId`; some use `User.Role` (admin/merchant). `Store.AccountId` / `User.LastActiveAccountId`
+  are nullable soft references (no FK yet). Keep `Store.OwnerId` + its unique index until account-context
+  authz is applied everywhere. See docs/platform/HANDOFF_CURRENT_STATE.md for the exact dependency list.
+
 ## Platform direction (approved product vision — Phase A designed 2026-07-11)
 Shoofha is a multi-account, capability-based social-commerce + local-discovery platform,
 not a single product-cart app. Two architectural principles govern all new work:

@@ -5,6 +5,15 @@ require a valid `X-Shoofha-Account-Id` header (validated against membership; 403
 Error envelope + pagination per CLAUDE.md. All responses are typed DTOs — no EF entities.
 
 ## Accounts (identity-scoped; header not required except where noted)
+
+**B2A status:** `GET /accounts`, `GET /accounts/active` (`[RequireAccountContext]`),
+`PUT /accounts/active` (persists LastActiveAccountId; no new tokens), `POST /accounts`
+(personal/business/creator; Owner membership; no Store; `set_active` optional),
+`GET /accounts/{id}` (safe DTO, no member list) are IMPLEMENTED. Member-management rows and
+`PUT /accounts/{id}` profile-update are PLANNED (B2B). Active-account resolution:
+header (request-only, non-persisting) → `LastActiveAccountId` → active Personal fallback; membership
+validated live per request (revocation immediate). Unread counts are `null` until truthfully implemented.
+
 | Method | Path | Auth | Notes |
 |---|---|---|---|
 | GET | /accounts | user | all accounts the user is an active member of (+ per-account unread) |

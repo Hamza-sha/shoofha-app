@@ -11,7 +11,7 @@ namespace Shoofha.Tests
     public class AccountBackfillTests
     {
         private static AccountBackfillService Svc(Shoofha.Infrastructure.Data.ApplicationDbContext db)
-            => new(db, NullLogger<AccountBackfillService>.Instance);
+            => new(db, new AccountProvisioningService(db), NullLogger<AccountBackfillService>.Instance);
 
         [Fact]
         public async Task Backfill_creates_one_personal_owner_account_per_user()

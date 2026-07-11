@@ -29,6 +29,7 @@ namespace Shoofha.WebApi.Controllers
         private readonly IRedisCacheService _cache;
         private readonly IOtpSender _otpSender;
         private readonly IExternalTokenVerifier _externalVerifier;
+        private readonly Shoofha.Infrastructure.Services.AccountProvisioningService _provisioning;
         private readonly ILogger<AuthController> _logger;
         private readonly PasswordHasher<User> _hasher;
 
@@ -38,6 +39,7 @@ namespace Shoofha.WebApi.Controllers
             IRedisCacheService cache,
             IOtpSender otpSender,
             IExternalTokenVerifier externalVerifier,
+            Shoofha.Infrastructure.Services.AccountProvisioningService provisioning,
             ILogger<AuthController> logger)
         {
             _db = db;
@@ -45,6 +47,7 @@ namespace Shoofha.WebApi.Controllers
             _cache = cache;
             _otpSender = otpSender;
             _externalVerifier = externalVerifier;
+            _provisioning = provisioning;
             _logger = logger;
             _hasher = new PasswordHasher<User>();
         }
@@ -76,8 +79,28 @@ namespace Shoofha.WebApi.Controllers
             };
             user.PasswordHash = _hasher.HashPassword(user, req.Password);
 
-            _db.Users.Add(user);
-            await _db.SaveChangesAsync();
+            // Atomic: User + Personal Account + Owner membership + active-account.
+            // Tokens are issued ONLY after the transaction commits, so a failure
+            // never leaves a User without an Account (or vice versa).
+            await using (var tx = await _db.Database.BeginTransactionAsync())
+            {
+                try
+                {
+                    _db.Users.Add(user);
+                    await _db.SaveChangesAsync(); // materialize user.Id
+
+                    await _provisioning.ProvisionPersonalForSignupAsync(user);
+                    await _db.SaveChangesAsync();
+
+                    await tx.CommitAsync();
+                }
+                catch (Exception ex)
+                {
+                    await tx.RollbackAsync();
+                    _logger.LogError(ex, "Signup transaction failed for a new user");
+                    return Error(500, "SIGNUP_FAILED", "تعذّر إنشاء الحساب، حاول مرة أخرى");
+                }
+            }
 
             var tokens = await IssueTokensAsync(user);
             return StatusCode(201, tokens);

@@ -51,6 +51,8 @@ namespace Shoofha.Infrastructure.Data
             modelBuilder.Entity<Account>(entity =>
             {
                 entity.HasIndex(a => a.Username).IsUnique();
+                // Case-insensitive uniqueness key: "Hamza" and "hamza" cannot coexist.
+                entity.HasIndex(a => a.NormalizedUsername).IsUnique();
                 entity.HasIndex(a => a.AccountType);
             });
 

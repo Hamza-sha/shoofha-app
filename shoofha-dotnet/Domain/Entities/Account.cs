@@ -12,8 +12,13 @@ namespace Shoofha.Domain.Entities
     {
         public string Id { get; set; } = Guid.NewGuid().ToString();
 
-        /// <summary>Globally unique handle, stored normalized lowercase, URL-safe.</summary>
+        /// <summary>Display handle as chosen (URL-safe). Uniqueness is enforced on
+        /// <see cref="NormalizedUsername"/> for case-insensitive collision safety.</summary>
         public string Username { get; set; } = null!;
+
+        /// <summary>Lowercased/trimmed form of <see cref="Username"/>. The unique key —
+        /// prevents "Hamza" and "hamza" from coexisting.</summary>
+        public string NormalizedUsername { get; set; } = null!;
 
         public string DisplayName { get; set; } = null!;
         public string? AvatarUrl { get; set; }

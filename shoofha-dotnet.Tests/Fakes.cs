@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Shoofha.Application.Interfaces;
 using Shoofha.Infrastructure.Data;
@@ -67,6 +68,11 @@ namespace Shoofha.Tests
         {
             var options = new DbContextOptionsBuilder<ApplicationDbContext>()
                 .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
+                // The in-memory provider has no real transactions; signup/create-account
+                // call BeginTransaction. Ignore that warning so logic tests can run
+                // (transaction becomes a no-op — atomicity is verified against real
+                // Postgres in the runtime checks).
+                .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning))
                 .Options;
             return new ApplicationDbContext(options);
         }

@@ -55,3 +55,17 @@ All real-time and side-channel surfaces must respect the same validated account 
   counts per account and never another account's content.
 - Uploads: bound to the active account; stored keys namespaced by accountId.
 - Firestore chat (if retained): rules must key on account membership, not `isSignedIn()`.
+
+## B2A implementation status
+- **Permission model IMPLEMENTED**: `IAccountPermissionResolver` (owner ⊃ admin ⊃ manager ⊃ staff ⊃ viewer).
+  Admin lacks `account.delete` + `account.transfer_ownership`; Manager lacks member administration;
+  Staff lacks `products.delete`; Viewer is read-only. Responses echo effective permissions; backend authoritative.
+- **Account-context validation IMPLEMENTED** via `AccountContextResolver` + `[RequireAccountContext]`:
+  membership loaded live every request (no cache) → revoked/suspended/deleted fail on the next request.
+- **Standard error codes** (all return the `{code,message,detail,errors}` envelope):
+  `ACCOUNT_HEADER_INVALID` (400), `ACCOUNT_NOT_FOUND` (404), `ACCOUNT_ACCESS_DENIED` (403),
+  `ACCOUNT_MEMBERSHIP_INACTIVE` (403), `ACCOUNT_SUSPENDED` (403), `ACCOUNT_DELETED` (410),
+  `ACCOUNT_SWITCH_FAILED`, `ACCOUNT_USERNAME_TAKEN` (409), `ACCOUNT_USERNAME_INVALID` (400),
+  `ACCOUNT_TYPE_INVALID` (400), `ACCOUNT_PERMISSION_DENIED`.
+- **Deferred to B2B**: applying `[RequireAccountContext]` + permission gates to merchant resources
+  (still on Store.OwnerId), member-management endpoints, step-up re-auth, short-TTL membership cache.

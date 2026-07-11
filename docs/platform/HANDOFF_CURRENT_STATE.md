@@ -1,13 +1,47 @@
-# HANDOFF — Current State (Checkpoint B1 complete)
+# HANDOFF — Current State (Checkpoint B2A complete)
 
-_Last updated: 2026-07-11. Keep this file current after every milestone._
+_Last updated: 2026-07-12. Keep this file current after every milestone._
 
 ## Branch & commits
 - Branch: `claude/dotnet-production-migration`
-- **Checkpoint B1 commit: `5936c03`** — current HEAD / latest safe checkpoint (build-green, DB migrated + backfilled, tests 22/22). (Hash line recorded in a tiny follow-up commit.)
+- **Checkpoint B2A commit: appended by the commit landing this update (see git log) — current HEAD / latest safe checkpoint (build-green, DB migrated, tests 48/48).**
+- Safety tag before B2A: `safe/b1-checkpoint` → `b3c164a`.
+- Checkpoint B1 (accounts + backfill): `5936c03` (+ `b3c164a` handoff)
 - Checkpoint B0 (EF migrations baseline): `7026cfa` (+ `537b236` handoff)
 - Sprint 1 runtime fix (R2 lazy init): `28f84a1` · Sprint 1 foundation: `2c331b5`
 - Phase A docs: `df8d78f` · Snapshot of original user work: `7fc4704` · Base master: `4f475b7`
+
+## Checkpoint B2A — signup-account, IAccountContext, AccountsController (DONE, verified)
+- **Signup gap closed**: signup now atomically creates User + Personal Account + Owner member +
+  `LastActiveAccountId` in a transaction; tokens issued only after commit; rollback on any failure
+  (`SIGNUP_FAILED`, no exception leak).
+- **Shared provisioning**: `AccountProvisioningService` + `UsernameGenerator` are the single source
+  of username rules, used by BOTH signup and backfill. Backfill refactored to use them.
+- **NormalizedUsername**: added + populated + **unique index** (case-insensitive: "Hamza"/"hamza"
+  collide). Migration `20260711205513_AddAccountContext` (AddColumn + Sql populate + unique index; no drops).
+- **IAccountContext** (request-scoped) + `AccountContextResolver` (header → LastActiveAccountId →
+  active Personal fallback; never an arbitrary membership; header never persists) + `[RequireAccountContext]`
+  filter. Membership loaded live every request (no cache) so revocation takes effect immediately.
+- **Central permissions**: `IAccountPermissionResolver` (owner⊃admin⊃manager⊃staff⊃viewer). Responses
+  echo effective permissions; backend authoritative.
+- **AccountsController**: `GET /accounts`, `GET /accounts/active`, `PUT /accounts/active`,
+  `POST /accounts`, `GET /accounts/{id}` — DTO-only, standardized error codes, unread counts null (honest).
+- **Verified live**: signup→1 personal account (21 owner perms); create creator+business; list=3;
+  switch→business (no new token); restart→active persists; valid header 200; unknown 404; foreign 403;
+  revoked 403 `ACCOUNT_MEMBERSHIP_INACTIVE`; suspended 403; deleted 410; store owner path intact,
+  cross-user store access 404/403. DB invariants all 0-violations. Tests 48/48.
+- Clone-tested `AddAccountContext` before real DB (NormalizedUsername populated, unique index enforced).
+  Fresh pre-B2A backup retained.
+
+## Dependencies still on legacy authz (documented for later migration)
+- **Store.OwnerId** authz still used by: StoresController, ProductsController, MessagesController,
+  MerchantAnalyticsController, LiveStreamsController, UsersController(has_store). Preserved intentionally
+  (B2A compatibility). Migrate to AccountContext in a later checkpoint; then drop OwnerId unique index.
+- **User.Role / ClaimTypes.Role** still used by: StoresController, ProductsController, OrdersController,
+  LiveStreamsController (admin/merchant checks). Keep for back-compat; migrate to permissions later.
+- **Soft references** `Store.AccountId` / `User.LastActiveAccountId`: still nullable, no FK. Validated at
+  service layer + invariant checks (0 orphans). Future additive migration `AddAccountForeignKeys` planned
+  (NOT applied in B2A) — requires clone verification + explicit delete-behavior definition first.
 
 ## AI feature track — DESIGN ONLY, gated behind B1+B2
 All 8 approved corrections are documented in `docs/platform/AI_*.md` (ARCHITECTURE, OWNERSHIP_MATRIX,
@@ -86,10 +120,10 @@ Multi-account + capability-based commerce. See sibling docs:
 - None. No half-applied migrations. Build is green. Safe to stop here.
 
 ## Migrations created
-- `20260711171408_InitialBaseline` — baseline matching the pre-existing .NET schema (recorded, not
-  re-run, on the existing DB).
-- `20260711174432_AddAccounts` — additive: Accounts, AccountMembers, Store.AccountId,
-  User.LastActiveAccountId. Applied to the real DB. Next migration: B2/B3 as needed.
+- `20260711171408_InitialBaseline` — baseline of pre-existing .NET schema (recorded, not re-run).
+- `20260711174432_AddAccounts` — additive: Accounts, AccountMembers, Store.AccountId, User.LastActiveAccountId.
+- `20260711205513_AddAccountContext` — additive: Account.NormalizedUsername + Sql populate + unique index.
+- Planned (NOT applied): `AddAccountForeignKeys` (formalize soft refs after clone verification).
 
 ## Commands to reproduce current state
 ```
@@ -107,20 +141,22 @@ cd shoofha-dotnet.Tests && dotnet test        # 17/17
 - `EnsureCreated` → migrations conversion required before Phase B schema changes.
 - Firestore open chat rules, payments, reels feed still pending (Sprints 2–4 of old plan, now folded into new roadmap).
 
-## EXACT next task — Checkpoint B2 (after approval)
-1. `IAccountContext` + `AccountScopedAttribute` validating `X-Shoofha-Account-Id` against active
-   membership (403 on spoof/non-member). 2. Wire personal-account creation into signup (close the
-   B1 boundary above). 3. `AccountsController` (list/active/create/get/update/members) + DTOs +
-   permission matrix (owner/admin/manager/staff/viewer). 4. Persist `LastActiveAccountId` via
-   `PUT /accounts/active`. 5. Security + isolation tests (foreign account id rejected, cross-account
-   read blocked, revoked membership, role gates). 6. Commit + report. Do NOT start B3/B4 or AI work.
-Acceptance (B2): account switch without logout; foreign/spoofed account id → 403; every new signup
-gets a personal account; role permissions enforced server-side; isolation tests pass; 22 tests green.
+## EXACT next task — Checkpoint B2B (after approval)
+Apply `[RequireAccountContext]` + account-scoped authorization to the account-scoped resources
+(migrate StoresController/Products/Orders/Messages/Analytics from Store.OwnerId → AccountContext,
+keeping OwnerId as a temporary fallback), add member-management endpoints (invite/edit/remove) with
+step-up on sensitive actions, and account-scope the merchant dashboard/notifications/messages. Then
+the `AddAccountForeignKeys` migration (clone-tested) and eventually drop the OwnerId unique index.
+Do NOT start Flutter account-switcher UI, business archetypes, uploads, or AI without a new checkpoint.
+Acceptance (B2B): merchant endpoints authorize by account membership; cross-account merchant access
+denied; member management role-gated; FKs added safely; tests green.
 
-## Safe rollback
-- Code: `git reset --hard <B0 commit>` (build-green, DB already migrated) or `2c331b5` (Sprint 1).
-  Snapshot `7fc4704` restores all original uncommitted user work.
-- DB: `pg_restore` the pre-migration backup (path above) into a fresh DB. To undo ONLY the
-  migration-history init on the real DB: `DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId"='20260711171408_InitialBaseline';`
-  and revert Program.cs to `EnsureCreated()` — non-destructive to data either way.
-- Backup file retained in the session scratchpad `db_backups/` (outside the repo, not committed).
+## Safe rollback (prefer non-destructive)
+- **Code (preferred)**: `git revert <commit>` for a specific change, or branch from a safe tag:
+  `git switch -c recover safe/b1-checkpoint`. Hard reset is an EMERGENCY-only option (only after
+  confirming no uncommitted work): `git reset --hard safe/b1-checkpoint`.
+- **DB**: migrations are reversible — `dotnet ef database update <previous>` steps back
+  (`AddAccountContext` → `AddAccounts` → `InitialBaseline`). `AddAccountContext`/`AddAccounts` Down()
+  only drop the new columns/tables/index; data in pre-existing tables is untouched.
+- **Full restore**: `pg_restore` a retained backup into a fresh DB. Backups in session scratchpad
+  `db_backups/`: pre-migration (`…201247`) and pre-B2A (`…pre_b2a…`). Outside the repo, not committed.

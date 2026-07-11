@@ -74,7 +74,13 @@ builder.Services.AddScoped<IAIService, AIService>();
 builder.Services.AddScoped<IFashionDnaService, FashionDnaService>();
 builder.Services.AddScoped<IOtpSender, DevLogOtpSender>();
 builder.Services.AddScoped<IExternalTokenVerifier, ExternalTokenVerifier>();
+builder.Services.AddScoped<AccountProvisioningService>();
 builder.Services.AddScoped<AccountBackfillService>();
+// Multi-account context: request-scoped holder + resolver + role→permission map.
+builder.Services.AddSingleton<IAccountPermissionResolver, AccountPermissionResolver>();
+builder.Services.AddScoped<AccountContext>();
+builder.Services.AddScoped<IAccountContext>(sp => sp.GetRequiredService<AccountContext>());
+builder.Services.AddScoped<AccountContextResolver>();
 builder.Services.AddHttpClient();
 builder.Services.AddSignalR();
 

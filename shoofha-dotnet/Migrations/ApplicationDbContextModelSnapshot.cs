@@ -47,6 +47,10 @@ namespace Shoofha.WebApi.Migrations
                     b.Property<bool>("IsVerified")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("NormalizedUsername")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("text");
@@ -61,6 +65,9 @@ namespace Shoofha.WebApi.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("AccountType");
+
+                    b.HasIndex("NormalizedUsername")
+                        .IsUnique();
 
                     b.HasIndex("Username")
                         .IsUnique();

@@ -67,3 +67,18 @@ Sprint 1 commit hash: `2c331b5`.
   capabilities, offer/booking model, unified feed, UX specs, data migration, API v2, test
   matrix v2, roadmap, handoff). No schema changes made. Awaiting approval for Phase B.
 - Latest safe checkpoint: `28f84a1`.
+
+## Checkpoint B2A — signup-account + IAccountContext + AccountsController
+- Signup now creates User + Personal Account + Owner member + LastActiveAccountId atomically
+  (transaction; tokens after commit; rollback → SIGNUP_FAILED, no exception leak).
+- Shared `AccountProvisioningService` + `UsernameGenerator` (single source of username rules for
+  signup AND backfill). `NormalizedUsername` column + Sql populate + unique index (case-insensitive)
+  via migration `AddAccountContext` (additive, clone-tested before real DB).
+- `IAccountContext` (request-scoped) + `AccountContextResolver` (header → last-active → personal
+  fallback; header non-persisting; live membership check) + `[RequireAccountContext]` filter.
+- Central `IAccountPermissionResolver` (owner/admin/manager/staff/viewer). Standardized account error
+  codes (ACCOUNT_HEADER_INVALID/NOT_FOUND/ACCESS_DENIED/MEMBERSHIP_INACTIVE/SUSPENDED/DELETED/...).
+- `AccountsController`: GET /accounts, GET+PUT /accounts/active, POST /accounts, GET /accounts/{id}.
+- Verified live on Docker (18-step flow) + DB invariants (0 orphans/dupes) + tests 48/48.
+- Legacy still on Store.OwnerId + User.Role (documented in HANDOFF); soft refs kept nullable; FK
+  migration deferred to B2B. Latest safe checkpoint: the B2A commit.

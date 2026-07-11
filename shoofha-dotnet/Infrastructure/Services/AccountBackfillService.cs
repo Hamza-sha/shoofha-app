@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -21,18 +19,17 @@ namespace Shoofha.Infrastructure.Services
     /// </summary>
     public class AccountBackfillService
     {
-        private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
-        {
-            "admin", "administrator", "shoofha", "support", "official", "root", "system",
-            "help", "staff", "moderator", "mod", "team", "security", "api", "me", "account"
-        };
-
         private readonly ApplicationDbContext _db;
+        private readonly AccountProvisioningService _provisioning;
         private readonly ILogger<AccountBackfillService> _logger;
 
-        public AccountBackfillService(ApplicationDbContext db, ILogger<AccountBackfillService> logger)
+        public AccountBackfillService(
+            ApplicationDbContext db,
+            AccountProvisioningService provisioning,
+            ILogger<AccountBackfillService> logger)
         {
             _db = db;
+            _provisioning = provisioning;
             _logger = logger;
         }
 
@@ -51,7 +48,7 @@ namespace Shoofha.Infrastructure.Services
         public async Task<(int personalCreated, int businessCreated)> RunAsync()
         {
             var takenUsernames = new HashSet<string>(
-                await _db.Accounts.Select(a => a.Username).ToListAsync(),
+                await _db.Accounts.Select(a => a.NormalizedUsername).ToListAsync(),
                 StringComparer.OrdinalIgnoreCase);
 
             var personalCreated = await BackfillPersonalAccountsAsync(takenUsernames);
@@ -80,26 +77,15 @@ namespace Shoofha.Infrastructure.Services
             {
                 if (havePersonalSet.Contains(user.Id)) continue;
 
-                var baseHandle = DeriveHandle(user.Email, user.Name, user.Phone);
-                var username = MakeUnique(baseHandle, taken);
+                var seed = UsernameGenerator.DeriveSeed(user.Email, user.Name,
+                    fallback: !string.IsNullOrWhiteSpace(user.Name) ? user.Name : null);
+                var username = UsernameGenerator.MakeUnique(seed, n => taken.Contains(n), "user");
+                taken.Add(username);
 
-                var account = new Account
-                {
-                    Username = username,
-                    DisplayName = string.IsNullOrWhiteSpace(user.Name) ? username : user.Name,
-                    AvatarUrl = user.AvatarUrl,
-                    AccountType = "personal",
-                    Status = "active",
-                    IsVerified = user.IsVerified
-                };
-                _db.Accounts.Add(account);
-                _db.AccountMembers.Add(new AccountMember
-                {
-                    AccountId = account.Id,
-                    UserId = user.Id,
-                    MembershipRole = "owner",
-                    Status = "active"
-                });
+                var account = _provisioning.BuildAccountWithOwner(
+                    ownerUserId: user.Id, accountType: "personal",
+                    displayName: string.IsNullOrWhiteSpace(user.Name) ? username : user.Name,
+                    avatarUrl: user.AvatarUrl, verified: user.IsVerified, username: username);
 
                 // Default active account = personal, unless already set.
                 if (string.IsNullOrEmpty(user.LastActiveAccountId))
@@ -119,29 +105,15 @@ namespace Shoofha.Infrastructure.Services
 
             foreach (var store in stores)
             {
-                var baseHandle = DeriveHandle(null, store.Name, null,
-                    fallback: !string.IsNullOrWhiteSpace(store.Slug) ? store.Slug : null);
-                var username = MakeUnique(baseHandle, taken);
+                var seed = UsernameGenerator.DeriveSeed(null, store.Name,
+                    fallback: !string.IsNullOrWhiteSpace(store.Slug) ? store.Slug : store.Name);
+                var username = UsernameGenerator.MakeUnique(seed, n => taken.Contains(n), "business");
+                taken.Add(username);
 
-                var account = new Account
-                {
-                    Username = username,
-                    DisplayName = store.Name,
-                    AvatarUrl = store.LogoUrl,
-                    AccountType = "business",
-                    Status = "active",
-                    IsVerified = store.VerificationStatus == "approved"
-                };
-                _db.Accounts.Add(account);
-
-                // Owner membership for the store's existing owner.
-                _db.AccountMembers.Add(new AccountMember
-                {
-                    AccountId = account.Id,
-                    UserId = store.OwnerId,
-                    MembershipRole = "owner",
-                    Status = "active"
-                });
+                var account = _provisioning.BuildAccountWithOwner(
+                    ownerUserId: store.OwnerId, accountType: "business",
+                    displayName: store.Name, avatarUrl: store.LogoUrl,
+                    verified: store.VerificationStatus == "approved", username: username);
 
                 store.AccountId = account.Id;
                 created++;
@@ -149,62 +121,6 @@ namespace Shoofha.Infrastructure.Services
 
             if (created > 0) await _db.SaveChangesAsync();
             return created;
-        }
-
-        // ---- helpers ----
-
-        private static string DeriveHandle(string? email, string? name, string? phone, string? fallback = null)
-        {
-            string? candidate = null;
-            if (!string.IsNullOrWhiteSpace(email) && email.Contains('@'))
-                candidate = email.Split('@')[0];
-            if (string.IsNullOrWhiteSpace(candidate) && !string.IsNullOrWhiteSpace(fallback))
-                candidate = fallback;
-            if (string.IsNullOrWhiteSpace(candidate) && !string.IsNullOrWhiteSpace(name))
-                candidate = name;
-
-            var slug = Slugify(candidate ?? "");
-            if (slug.Length < 3) slug = "user";
-            return slug;
-        }
-
-        /// <summary>Lowercase, ASCII alphanumerics + underscore, 3–20 chars. Arabic/other
-        /// non-ASCII collapses away → "user" base which is then uniquified.</summary>
-        private static string Slugify(string input)
-        {
-            var lowered = input.Trim().ToLowerInvariant();
-            var sb = new StringBuilder();
-            foreach (var ch in lowered)
-            {
-                if (ch >= 'a' && ch <= 'z') sb.Append(ch);
-                else if (ch >= '0' && ch <= '9') sb.Append(ch);
-                else if (ch == '.' || ch == '_' || ch == '-' || ch == ' ') sb.Append('_');
-            }
-            var s = Regex.Replace(sb.ToString(), "_+", "_").Trim('_');
-            if (s.Length > 20) s = s.Substring(0, 20);
-            return s;
-        }
-
-        private static string MakeUnique(string baseHandle, HashSet<string> taken)
-        {
-            var b = baseHandle;
-            if (b.Length < 3) b = "user";
-            if (Reserved.Contains(b)) b = b + "_1";
-
-            if (!taken.Contains(b))
-            {
-                taken.Add(b);
-                return b;
-            }
-            for (int i = 1; ; i++)
-            {
-                var candidate = $"{b}{i}";
-                if (!Reserved.Contains(candidate) && !taken.Contains(candidate))
-                {
-                    taken.Add(candidate);
-                    return candidate;
-                }
-            }
         }
     }
 }
