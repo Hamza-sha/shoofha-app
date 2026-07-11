@@ -91,10 +91,14 @@ Docker service starts · the real user flow is verified · docs updated · focus
   validated LIVE per request (no cache) so revocation is immediate. Never store active account in a static/singleton.
 - **Permissions**: authorize via `IAccountPermissionResolver` (owner/admin/manager/staff/viewer) — never
   ad-hoc role string checks. Backend authoritative; responses echo effective permissions.
-- **Legacy still in place (migrate in B2B, do not break):** merchant/store endpoints still authorize by
-  `Store.OwnerId`; some use `User.Role` (admin/merchant). `Store.AccountId` / `User.LastActiveAccountId`
-  are nullable soft references (no FK yet). Keep `Store.OwnerId` + its unique index until account-context
-  authz is applied everywhere. See docs/platform/HANDOFF_CURRENT_STATE.md for the exact dependency list.
+- **Merchant Store + Product authz is now account-scoped (B2B1):** those endpoints use
+  `[RequireAccountContext]` + `AccountGuards.RequireBusiness(ctx, permission)` and resolve by
+  `Store.AccountId == ctx.AccountId`. `Store.OwnerId` is compat/audit only (non-unique now; FK
+  `Store.AccountId → Account` Restrict exists). Do NOT reintroduce OwnerId/UserId as an authz source
+  for stores/products. A user may own stores across multiple business accounts.
+- **Still legacy (migrate later, don't break):** Messages/Orders/Live use `Store.OwnerId`/`User.Role`;
+  `UsersController.has_store` + `MerchantAnalyticsController` legacy route are compatibility-only.
+  See docs/platform/HANDOFF_CURRENT_STATE.md for the exact list.
 
 ## Platform direction (approved product vision — Phase A designed 2026-07-11)
 Shoofha is a multi-account, capability-based social-commerce + local-discovery platform,

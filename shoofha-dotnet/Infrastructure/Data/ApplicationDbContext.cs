@@ -79,13 +79,24 @@ namespace Shoofha.Infrastructure.Data
             modelBuilder.Entity<Store>(entity =>
             {
                 entity.HasIndex(s => s.Slug).IsUnique();
-                entity.HasIndex(s => s.OwnerId).IsUnique(); // legacy one-store-per-user; dropped in a later step once AccountId is enforced
-                entity.HasIndex(s => s.AccountId);          // owning Business Account lookup (soft reference during backfill)
+                // OwnerId is now a non-unique compatibility/audit field: a User may own
+                // Stores across multiple Business Accounts, so one-store-per-user no longer holds.
+                entity.HasIndex(s => s.OwnerId);
+                entity.HasIndex(s => s.AccountId); // owning Business Account (authoritative)
                 entity.HasIndex(s => s.Category);
+
+                // FK Store.AccountId → Account.Id, Restrict: deleting/suspending an Account
+                // must never cascade-delete its Store.
+                entity.HasOne<Account>()
+                    .WithMany()
+                    .HasForeignKey(s => s.AccountId)
+                    .OnDelete(DeleteBehavior.Restrict);
                 
+                // One-to-many (a User may own several Stores across Business Accounts).
+                // This relaxes the previously-implied unique index on OwnerId.
                 entity.HasOne(s => s.Owner)
-                    .WithOne(u => u.Store)
-                    .HasForeignKey<Store>(s => s.OwnerId)
+                    .WithMany()
+                    .HasForeignKey(s => s.OwnerId)
                     .OnDelete(DeleteBehavior.Cascade);
             });
 

@@ -1,15 +1,46 @@
-# HANDOFF — Current State (Checkpoint B2A complete)
+# HANDOFF — Current State (Checkpoint B2B1 complete)
 
 _Last updated: 2026-07-12. Keep this file current after every milestone._
 
 ## Branch & commits
 - Branch: `claude/dotnet-production-migration`
-- **Checkpoint B2A commit: `ea0d4fd`** — current HEAD / latest safe checkpoint (build-green, DB migrated, tests 48/48). (Hash line recorded in a tiny follow-up commit.)
-- Safety tag before B2A: `safe/b1-checkpoint` → `b3c164a`.
-- Checkpoint B1 (accounts + backfill): `5936c03` (+ `b3c164a` handoff)
-- Checkpoint B0 (EF migrations baseline): `7026cfa` (+ `537b236` handoff)
-- Sprint 1 runtime fix (R2 lazy init): `28f84a1` · Sprint 1 foundation: `2c331b5`
-- Phase A docs: `df8d78f` · Snapshot of original user work: `7fc4704` · Base master: `4f475b7`
+- **Checkpoint B2B1 commit: appended by the commit landing this update (see git log) — current HEAD / latest safe checkpoint (build-green, DB migrated, tests 58/58).**
+- Safety tag: `safe/b1-checkpoint` → `b3c164a`.
+- Checkpoint B2A (signup-account + IAccountContext + AccountsController): `ea0d4fd` (+ `81e9624` handoff)
+- Checkpoint B1 (accounts + backfill): `5936c03` · B0 (EF baseline): `7026cfa`
+- Sprint 1: `2c331b5` (+ `28f84a1` R2 fix) · Phase A docs: `df8d78f` · Snapshot: `7fc4704` · Base: `4f475b7`
+
+## Checkpoint B2B1 — account-scoped business ownership & authorization (DONE, verified)
+- **Merchant Store/Product endpoints now authorize by the ACTIVE BUSINESS ACCOUNT**, not
+  Store.OwnerId/User.Role. StoresController (`me/store`, `me/verification[+submit]`, `me/analytics`,
+  `POST /stores`, `PUT /stores/{id}`) + ProductsController (create/update/delete) carry
+  `[RequireAccountContext]` + `AccountGuards.RequireBusiness(ctx, permission)` and resolve the store
+  by `Store.AccountId == ctx.AccountId`. Public store/product browsing unchanged.
+- **CreateStore** attaches `Store.AccountId = ctx.AccountId` (OwnerId kept as compat/audit only);
+  one primary store per business account; Personal/Creator → 403 `BUSINESS_ACCOUNT_REQUIRED`.
+- **Products** return DTOs now (fixed the raw-entity leak/cycle); client-supplied foreign StoreId
+  rejected; `ProductCreateDto.StoreId` made optional (server resolves it).
+- **Permissions** extended (store.create/delete, reels.*) with the B2B1 role mapping; centralized.
+- **Migration `AddStoreAccountForeignKey`**: FK `Store.AccountId → Account.Id` (Restrict) + relax
+  `IX_Stores_OwnerId` unique→non-unique (User↔Store is now one-to-many; a user may own stores across
+  multiple business accounts). Removed the unused `User.Store` navigation. 0 table/column drops.
+- **Username concurrency**: bounded retry (regenerate on PG 23505 unique violation) in signup +
+  POST /accounts. **Account creation abuse control**: `[EnableRateLimiting("auth")]` + configurable
+  `Accounts:MaxPerUser` (default 20) + reserved/type validation + aggregate audit log.
+- **Verified live (Docker)**: same-user Personal-vs-Business isolation — Personal active → me/store
+  403, create-store 403, analytics 403, store hidden; Business active → 201/200. Product create 201
+  (business) / 403 (personal). Foreign business edits store → 403. **Owner user with Personal active
+  editing own store → 403 (OwnerId no longer grants access).** Public browse 200. Restart persists
+  active account; header switches are request-only. FK Restrict blocks deleting an account with a
+  store. DB invariants: 0 orphan/null AccountId. Clone-tested before real DB. Tests 58/58.
+
+## Remaining legacy dependencies (post-B2B1)
+- **compatibility-only:** `UsersController` has_store (Store.OwnerId read); `MerchantAnalyticsController`
+  (`/merchant/analytics/stats`, legacy route unused by current Flutter — the live one is `/stores/me/analytics`).
+- **pending later checkpoint (out of B2B1 scope):** `MessagesController` (OwnerId), `OrdersController`
+  (Role admin), `LiveStreamsController` + `LiveShoppingHub` (OwnerId + Role). These belong to
+  Cart/Orders/Messages/Live checkpoints — explicitly deferred.
+- **safe public behavior:** public store/product/reels browsing (no account context required).
 
 ## Checkpoint B2A — signup-account, IAccountContext, AccountsController (DONE, verified)
 - **Signup gap closed**: signup now atomically creates User + Personal Account + Owner member +
@@ -123,7 +154,9 @@ Multi-account + capability-based commerce. See sibling docs:
 - `20260711171408_InitialBaseline` — baseline of pre-existing .NET schema (recorded, not re-run).
 - `20260711174432_AddAccounts` — additive: Accounts, AccountMembers, Store.AccountId, User.LastActiveAccountId.
 - `20260711205513_AddAccountContext` — additive: Account.NormalizedUsername + Sql populate + unique index.
-- Planned (NOT applied): `AddAccountForeignKeys` (formalize soft refs after clone verification).
+- `20260711212457_AddStoreAccountForeignKey` — FK Store.AccountId→Account (Restrict) + OwnerId index
+  unique→non-unique. Applied to real DB. Reversible (Down re-adds unique — caveat if a user gains 2 stores).
+- Deferred: `User.LastActiveAccountId` FK (SetNull, after safety review); AccountId non-nullable (after all stores proven linked).
 
 ## Commands to reproduce current state
 ```
@@ -141,15 +174,12 @@ cd shoofha-dotnet.Tests && dotnet test        # 17/17
 - `EnsureCreated` → migrations conversion required before Phase B schema changes.
 - Firestore open chat rules, payments, reels feed still pending (Sprints 2–4 of old plan, now folded into new roadmap).
 
-## EXACT next task — Checkpoint B2B (after approval)
-Apply `[RequireAccountContext]` + account-scoped authorization to the account-scoped resources
-(migrate StoresController/Products/Orders/Messages/Analytics from Store.OwnerId → AccountContext,
-keeping OwnerId as a temporary fallback), add member-management endpoints (invite/edit/remove) with
-step-up on sensitive actions, and account-scope the merchant dashboard/notifications/messages. Then
-the `AddAccountForeignKeys` migration (clone-tested) and eventually drop the OwnerId unique index.
-Do NOT start Flutter account-switcher UI, business archetypes, uploads, or AI without a new checkpoint.
-Acceptance (B2B): merchant endpoints authorize by account membership; cross-account merchant access
-denied; member management role-gated; FKs added safely; tests green.
+## EXACT next task — Checkpoint B2B2 (after approval)
+Candidates (pick per new checkpoint decision, do not bundle): (a) member-management endpoints
+(invite/edit/remove) with role gates + step-up re-auth; (b) migrate Messages/Live to account context;
+(c) Reels ownership — add nullable `Reel.AccountId` (additive, clone-tested) and a ReelsController with
+reels.* gates (ownership currently derivable via Reel.StoreId→Store.AccountId). Cart/Checkout/Orders
+remain a separate later checkpoint. Do NOT start Flutter account-switcher UI, archetypes, uploads, or AI.
 
 ## Safe rollback (prefer non-destructive)
 - **Code (preferred)**: `git revert <commit>` for a specific change, or branch from a safe tag:

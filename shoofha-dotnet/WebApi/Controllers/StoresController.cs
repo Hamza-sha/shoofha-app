@@ -11,6 +11,7 @@ using Shoofha.Application.Interfaces;
 using Shoofha.Domain.Entities;
 using Shoofha.Infrastructure.Data;
 using Shoofha.Infrastructure.Services;
+using Shoofha.WebApi.Filters;
 
 namespace Shoofha.WebApi.Controllers
 {
@@ -21,15 +22,18 @@ namespace Shoofha.WebApi.Controllers
         private readonly ApplicationDbContext _db;
         private readonly IRedisCacheService _cache;
         private readonly IStorageService _storage;
+        private readonly IAccountContext _ctx;
 
         public StoresController(
             ApplicationDbContext db,
             IRedisCacheService cache,
-            IStorageService storage)
+            IStorageService storage,
+            IAccountContext ctx)
         {
             _db = db;
             _cache = cache;
             _storage = storage;
+            _ctx = ctx;
         }
 
         // ─────────────────────────────────────────────────────────────
@@ -102,15 +106,16 @@ namespace Shoofha.WebApi.Controllers
         // ─────────────────────────────────────────────────────────────
 
         [Authorize]
+        [RequireAccountContext]
         [HttpGet("me/store")]
         public async Task<IActionResult> GetMyStore()
         {
-            var userId = CurrentUserId();
-            if (userId == null) return Unauthorized();
+            var guard = AccountGuards.RequireBusiness(_ctx, Permissions.StoreView);
+            if (guard != null) return Error(guard.Status, guard.Code, guard.Message);
 
-            var store = await _db.Stores.AsNoTracking().FirstOrDefaultAsync(s => s.OwnerId == userId);
-            if (store == null)
-                return NotFound(new { code = "NO_STORE", message = "ما عندك متجر بعد", detail = "ما عندك متجر بعد" });
+            // Resolve by the ACTIVE business account, never by Store.OwnerId.
+            var store = await _db.Stores.AsNoTracking().FirstOrDefaultAsync(s => s.AccountId == _ctx.AccountId);
+            if (store == null) return NotFoundStore();
 
             var followers = await _db.StoreFollows.CountAsync(sf => sf.StoreId == store.Id);
             var products = await _db.Products.CountAsync(p => p.StoreId == store.Id);
@@ -150,15 +155,15 @@ namespace Shoofha.WebApi.Controllers
         }
 
         [Authorize]
+        [RequireAccountContext]
         [HttpGet("me/verification")]
         public async Task<IActionResult> GetMyVerification()
         {
-            var userId = CurrentUserId();
-            if (userId == null) return Unauthorized();
+            var guard = AccountGuards.RequireBusiness(_ctx, Permissions.VerificationSubmit);
+            if (guard != null) return Error(guard.Status, guard.Code, guard.Message);
 
-            var store = await _db.Stores.AsNoTracking().FirstOrDefaultAsync(s => s.OwnerId == userId);
-            if (store == null)
-                return NotFound(new { code = "NO_STORE", message = "ما عندك متجر بعد", detail = "ما عندك متجر بعد" });
+            var store = await _db.Stores.AsNoTracking().FirstOrDefaultAsync(s => s.AccountId == _ctx.AccountId);
+            if (store == null) return NotFoundStore();
 
             return Ok(new VerificationStatusResponseDto
             {
@@ -173,15 +178,16 @@ namespace Shoofha.WebApi.Controllers
         }
 
         [Authorize]
+        [RequireAccountContext]
         [HttpPost("me/verification/submit")]
         public async Task<IActionResult> SubmitMyVerification([FromBody] VerificationSubmitDto req)
         {
-            var userId = CurrentUserId();
-            if (userId == null) return Unauthorized();
+            var guard = AccountGuards.RequireBusiness(_ctx, Permissions.VerificationSubmit);
+            if (guard != null) return Error(guard.Status, guard.Code, guard.Message);
 
-            var store = await _db.Stores.FirstOrDefaultAsync(s => s.OwnerId == userId);
+            var store = await _db.Stores.FirstOrDefaultAsync(s => s.AccountId == _ctx.AccountId);
             if (store == null)
-                return NotFound(new { code = "NO_STORE", message = "أنشئ متجر أولاً", detail = "أنشئ متجر أولاً" });
+                return NotFound(new { code = "STORE_NOT_FOUND", message = "أنشئ متجر أولاً", detail = "أنشئ متجر أولاً" });
 
             if (store.VerificationStatus == "approved")
                 return Error(400, "ALREADY_VERIFIED", "متجرك موثّق بالفعل");
@@ -211,15 +217,15 @@ namespace Shoofha.WebApi.Controllers
         }
 
         [Authorize]
+        [RequireAccountContext]
         [HttpGet("me/analytics")]
         public async Task<IActionResult> GetMyAnalytics()
         {
-            var userId = CurrentUserId();
-            if (userId == null) return Unauthorized();
+            var guard = AccountGuards.RequireBusiness(_ctx, Permissions.AnalyticsView);
+            if (guard != null) return Error(guard.Status, guard.Code, guard.Message);
 
-            var store = await _db.Stores.AsNoTracking().FirstOrDefaultAsync(s => s.OwnerId == userId);
-            if (store == null)
-                return NotFound(new { code = "NO_STORE", message = "ما عندك متجر بعد", detail = "ما عندك متجر بعد" });
+            var store = await _db.Stores.AsNoTracking().FirstOrDefaultAsync(s => s.AccountId == _ctx.AccountId);
+            if (store == null) return NotFoundStore();
 
             var productsCount = await _db.Products.CountAsync(p => p.StoreId == store.Id);
             var followersCount = await _db.StoreFollows.CountAsync(sf => sf.StoreId == store.Id);
@@ -281,17 +287,18 @@ namespace Shoofha.WebApi.Controllers
         // ─────────────────────────────────────────────────────────────
 
         [Authorize]
+        [RequireAccountContext]
         [HttpPost]
         public async Task<IActionResult> CreateStore([FromBody] StoreCreateDto req)
         {
-            var userId = CurrentUserId();
-            if (userId == null) return Unauthorized();
+            // Requires an active BUSINESS account with store.create. A Personal/Creator
+            // account cannot create a Store.
+            var guard = AccountGuards.RequireBusiness(_ctx, Permissions.StoreCreate);
+            if (guard != null) return Error(guard.Status, guard.Code, guard.Message);
 
-            var user = await _db.Users.FindAsync(userId);
-            if (user == null) return Unauthorized();
-
-            if (await _db.Stores.AnyAsync(s => s.OwnerId == userId))
-                return Error(400, "STORE_ALREADY_EXISTS", "لديك متجر مسجل بالفعل");
+            // One primary Store per Business Account.
+            if (await _db.Stores.AnyAsync(s => s.AccountId == _ctx.AccountId))
+                return Error(400, "STORE_ALREADY_EXISTS", "هذا الحساب التجاري لديه متجر بالفعل");
 
             var slug = SlugGenerator.Generate(req.Name);
             if (await _db.Stores.AnyAsync(s => s.Slug == slug))
@@ -299,7 +306,8 @@ namespace Shoofha.WebApi.Controllers
 
             var store = new Store
             {
-                OwnerId = userId,
+                AccountId = _ctx.AccountId,   // authoritative owner
+                OwnerId = _ctx.UserId,        // compatibility/audit field (not an authz source)
                 Name = req.Name,
                 Slug = slug,
                 Description = req.Description,
@@ -311,10 +319,9 @@ namespace Shoofha.WebApi.Controllers
                 IsActive = true
             };
 
-            // Promote to merchant. Note: navigation property is intentionally
-            // NOT set (Owner) so the response DTO has no cycle / hash leak.
-            if (user.Role == "user")
-                user.Role = "merchant";
+            // Keep the legacy global role flag in sync for back-compat consumers.
+            var user = await _db.Users.FindAsync(_ctx.UserId);
+            if (user != null && user.Role == "user") user.Role = "merchant";
 
             _db.Stores.Add(store);
             await _db.SaveChangesAsync();
@@ -323,15 +330,19 @@ namespace Shoofha.WebApi.Controllers
         }
 
         [Authorize]
+        [RequireAccountContext]
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateStore(string id, [FromBody] StoreUpdateDto req)
         {
-            var userId = CurrentUserId();
+            var guard = AccountGuards.RequireBusiness(_ctx, Permissions.StoreEdit);
+            if (guard != null) return Error(guard.Status, guard.Code, guard.Message);
+
             var store = await _db.Stores.FirstOrDefaultAsync(s => s.Id == id);
             if (store == null) return NotFoundStore();
 
-            if (store.OwnerId != userId && !IsAdmin())
-                return Forbid();
+            // Ownership is the active account matching the store's AccountId — never UserId.
+            if (store.AccountId != _ctx.AccountId)
+                return Error(403, "ACCOUNT_ACCESS_DENIED", "لا تملك صلاحية الوصول إلى هذا المتجر");
 
             store.Description = req.Description ?? store.Description;
             store.Phone = req.Phone ?? store.Phone;
@@ -407,7 +418,6 @@ namespace Shoofha.WebApi.Controllers
         }
 
         private string? CurrentUserId() => User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        private bool IsAdmin() => User.FindFirst(ClaimTypes.Role)?.Value == "admin";
         private IActionResult NotFoundStore() =>
             NotFound(new { code = "STORE_NOT_FOUND", message = "المتجر غير موجود", detail = "المتجر غير موجود" });
         private IActionResult Error(int status, string code, string message) =>

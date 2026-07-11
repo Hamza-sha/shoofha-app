@@ -5,7 +5,10 @@ using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Shoofha.Application.DTOs;
 using Shoofha.Application.Interfaces;
 using Shoofha.Domain.Entities;
@@ -26,17 +29,23 @@ namespace Shoofha.WebApi.Controllers
         private readonly IAccountPermissionResolver _perms;
         private readonly IAccountContext _accountContext;
         private readonly AccountProvisioningService _provisioning;
+        private readonly IConfiguration _config;
+        private readonly ILogger<AccountsController> _logger;
 
         public AccountsController(
             ApplicationDbContext db,
             IAccountPermissionResolver perms,
             IAccountContext accountContext,
-            AccountProvisioningService provisioning)
+            AccountProvisioningService provisioning,
+            IConfiguration config,
+            ILogger<AccountsController> logger)
         {
             _db = db;
             _perms = perms;
             _accountContext = accountContext;
             _provisioning = provisioning;
+            _config = config;
+            _logger = logger;
         }
 
         /// <summary>Every active account the authenticated user may access.</summary>
@@ -113,6 +122,7 @@ namespace Shoofha.WebApi.Controllers
 
         /// <summary>Create a personal/business/creator account (owner membership). No Store is created.</summary>
         [HttpPost]
+        [EnableRateLimiting("auth")]
         public async Task<IActionResult> CreateAccount([FromBody] CreateAccountRequestDto req)
         {
             var userId = CurrentUserId();
@@ -122,52 +132,66 @@ namespace Shoofha.WebApi.Controllers
             if (!ValidTypes.Contains(type))
                 return Error(400, "ACCOUNT_TYPE_INVALID", "نوع الحساب غير صالح");
 
-            // Username: validate if provided, else auto-generate from display name.
-            string username;
-            if (!string.IsNullOrWhiteSpace(req.Username))
+            // Per-user account cap (configurable; generous default).
+            var maxPerUser = _config.GetValue<int?>("Accounts:MaxPerUser") ?? 20;
+            var ownedCount = await _db.AccountMembers.CountAsync(m => m.UserId == userId && m.Status == "active");
+            if (ownedCount >= maxPerUser)
+                return Error(403, "ACCOUNT_LIMIT_REACHED", "لقد وصلت للحد الأقصى لعدد الحسابات");
+
+            // Explicit username is validated up front; otherwise auto-generated per attempt.
+            bool explicitUsername = !string.IsNullOrWhiteSpace(req.Username);
+            if (explicitUsername)
             {
                 if (!UsernameGenerator.IsValid(req.Username))
                     return Error(400, "ACCOUNT_USERNAME_INVALID", "اسم المستخدم غير صالح");
                 var normalized = UsernameGenerator.Normalize(req.Username);
                 if (await _db.Accounts.AnyAsync(a => a.NormalizedUsername == normalized))
                     return Error(409, "ACCOUNT_USERNAME_TAKEN", "اسم المستخدم محجوز");
-                username = normalized;
-            }
-            else
-            {
-                var seed = UsernameGenerator.DeriveSeed(null, req.DisplayName,
-                    fallback: type == "business" ? "business" : "user");
-                username = await _provisioning.GenerateUniqueUsernameAsync(seed, type == "business" ? "business" : "user");
             }
 
-            var displayName = string.IsNullOrWhiteSpace(req.DisplayName) ? username : req.DisplayName.Trim();
+            var displayName = string.IsNullOrWhiteSpace(req.DisplayName) ? null : req.DisplayName.Trim();
+            var prefix = type == "business" ? "business" : "user";
 
-            await using var tx = await _db.Database.BeginTransactionAsync();
-            try
+            const int maxAttempts = 3;
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
             {
-                var account = _provisioning.BuildAccountWithOwner(
-                    ownerUserId: userId, accountType: type, displayName: displayName,
-                    avatarUrl: req.AvatarUrl, verified: false, username: username);
-                account.Bio = req.Bio;
+                var username = explicitUsername
+                    ? UsernameGenerator.Normalize(req.Username)
+                    : await _provisioning.GenerateUniqueUsernameAsync(
+                        UsernameGenerator.DeriveSeed(null, displayName, fallback: prefix), prefix);
 
-                if (req.SetActive)
+                await using var tx = await _db.Database.BeginTransactionAsync();
+                try
                 {
-                    var user = await _db.Users.FirstAsync(u => u.Id == userId);
-                    user.LastActiveAccountId = account.Id;
-                    user.UpdatedAt = DateTime.UtcNow;
+                    var account = _provisioning.BuildAccountWithOwner(
+                        ownerUserId: userId, accountType: type,
+                        displayName: displayName ?? username,
+                        avatarUrl: req.AvatarUrl, verified: false, username: username);
+                    account.Bio = req.Bio;
+
+                    if (req.SetActive)
+                    {
+                        var user = await _db.Users.FirstAsync(u => u.Id == userId);
+                        user.LastActiveAccountId = account.Id;
+                        user.UpdatedAt = DateTime.UtcNow;
+                    }
+
+                    await _db.SaveChangesAsync();
+                    await tx.CommitAsync();
+
+                    _logger.LogInformation("Account created: type={Type} by user (id redacted)", type);
+                    return StatusCode(201, ToContextDto(account, "owner"));
                 }
-
-                await _db.SaveChangesAsync();
-                await tx.CommitAsync();
-
-                return StatusCode(201, ToContextDto(account, "owner"));
+                catch (DbUpdateException ex) when (PgErrors.IsUsernameUniqueViolation(ex))
+                {
+                    await tx.RollbackAsync();
+                    _db.ChangeTracker.Clear();
+                    // Explicit username can't be regenerated → fail; auto can retry.
+                    if (explicitUsername || attempt == maxAttempts)
+                        return Error(409, "ACCOUNT_USERNAME_TAKEN", "اسم المستخدم محجوز");
+                }
             }
-            catch (DbUpdateException)
-            {
-                await tx.RollbackAsync();
-                // Almost always a username unique-index race.
-                return Error(409, "ACCOUNT_USERNAME_TAKEN", "اسم المستخدم محجوز");
-            }
+            return Error(409, "ACCOUNT_USERNAME_TAKEN", "اسم المستخدم محجوز");
         }
 
         /// <summary>Safe single-account view. Membership required. No member list.</summary>

@@ -13,30 +13,34 @@ namespace Shoofha.Infrastructure.Services
     /// </summary>
     public class AccountPermissionResolver : IAccountPermissionResolver
     {
+        // Viewer = read-only across the domain (analytics.view included by default policy).
         private static readonly string[] ReadOnly =
         {
-            AccountView, MembersView, StoreView, ProductsView, OrdersView, MessagesView, AnalyticsView
+            AccountView, MembersView, StoreView, ProductsView, ReelsView,
+            OrdersView, MessagesView, AnalyticsView
         };
 
         private static readonly string[] StaffSet = ReadOnly.Concat(new[]
         {
-            ProductsCreate, ProductsEdit, OrdersManage, MessagesSend
-        }).ToArray();
+            ProductsCreate, ProductsEdit, ReelsCreate, OrdersManage, MessagesSend
+        }).Distinct().ToArray();
 
         private static readonly string[] ManagerSet = StaffSet.Concat(new[]
         {
-            StoreEdit, ProductsDelete, AnalyticsView, VerificationSubmit
+            StoreEdit, ProductsDelete, ReelsEdit, ReelsDelete, VerificationSubmit
         }).Distinct().ToArray();
 
+        // Admin: all operational incl. store.create + member admin; NOT store.delete
+        // (owner-only by default policy), NOT ownership transfer/account delete.
         private static readonly string[] AdminSet = ManagerSet.Concat(new[]
         {
-            AccountEdit, MembersInvite, MembersEdit, MembersRemove, CapabilitiesManage
+            StoreCreate, AccountEdit, MembersInvite, MembersEdit, MembersRemove, CapabilitiesManage
         }).Distinct().ToArray();
 
-        // Owner = Admin set + ownership-only powers.
+        // Owner = Admin set + destructive/ownership-only powers.
         private static readonly string[] OwnerSet = AdminSet.Concat(new[]
         {
-            AccountDelete, AccountTransferOwnership
+            StoreDelete, AccountDelete, AccountTransferOwnership
         }).Distinct().ToArray();
 
         private static readonly IReadOnlySet<string> OwnerPerms = new HashSet<string>(OwnerSet);

@@ -278,7 +278,9 @@ namespace Shoofha.Tests
         }
 
         private static AccountsController AccountsCtrl(ApplicationDbContext db, IAccountContext ctx)
-            => new(db, Perms, ctx, new AccountProvisioningService(db));
+            => new(db, Perms, ctx, new AccountProvisioningService(db),
+                new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<AccountsController>.Instance);
 
         [Fact]
         public async Task SetActive_updates_last_active_without_new_tokens()

@@ -10,6 +10,7 @@ using Shoofha.Application.DTOs;
 using Shoofha.Application.Interfaces;
 using Shoofha.Domain.Entities;
 using Shoofha.Infrastructure.Data;
+using Shoofha.WebApi.Filters;
 
 namespace Shoofha.WebApi.Controllers
 {
@@ -20,12 +21,14 @@ namespace Shoofha.WebApi.Controllers
         private readonly ApplicationDbContext _db;
         private readonly IRedisCacheService _cache;
         private readonly IFashionDnaService _fashionDna;
+        private readonly IAccountContext _ctx;
 
-        public ProductsController(ApplicationDbContext db, IRedisCacheService cache, IFashionDnaService fashionDna)
+        public ProductsController(ApplicationDbContext db, IRedisCacheService cache, IFashionDnaService fashionDna, IAccountContext ctx)
         {
             _db = db;
             _cache = cache;
             _fashionDna = fashionDna;
+            _ctx = ctx;
         }
 
         [HttpGet]
@@ -184,25 +187,24 @@ namespace Shoofha.WebApi.Controllers
         }
 
         [Authorize]
+        [RequireAccountContext]
         [HttpPost]
         public async Task<IActionResult> CreateProduct([FromBody] ProductCreateDto req)
         {
-            var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            var store = await _db.Stores.FirstOrDefaultAsync(s => s.Id == req.StoreId);
+            var guard = AccountGuards.RequireBusiness(_ctx, Permissions.ProductsCreate);
+            if (guard != null) return Error(guard.Status, guard.Code, guard.Message);
 
+            // The active business account's store is authoritative; a client-supplied
+            // foreign StoreId is rejected.
+            var store = await _db.Stores.FirstOrDefaultAsync(s => s.AccountId == _ctx.AccountId);
             if (store == null)
-            {
-                return BadRequest(new { detail = "المتجر المحدد غير موجود" });
-            }
-
-            if (store.OwnerId != userId && User.FindFirst(ClaimTypes.Role)?.Value != "admin")
-            {
-                return Forbid();
-            }
+                return Error(404, "STORE_NOT_FOUND", "أنشئ متجر أولاً");
+            if (!string.IsNullOrEmpty(req.StoreId) && req.StoreId != store.Id)
+                return Error(403, "ACCOUNT_ACCESS_DENIED", "لا يمكنك إضافة منتج لمتجر لا تملكه");
 
             var product = new Product
             {
-                StoreId = req.StoreId,
+                StoreId = store.Id,
                 Name = req.Name,
                 Description = req.Description,
                 Price = req.Price,
@@ -216,29 +218,25 @@ namespace Shoofha.WebApi.Controllers
 
             _db.Products.Add(product);
             await _db.SaveChangesAsync();
-
-            // Clear products caches
             await _cache.RemoveAsync("products_list_*");
 
-            return StatusCode(201, product);
+            return StatusCode(201, ToDto(product, store.Name));
         }
 
         [Authorize]
+        [RequireAccountContext]
         [HttpPut("{id}")]
         public async Task<IActionResult> UpdateProduct(string id, [FromBody] ProductUpdateDto req)
         {
-            var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            var guard = AccountGuards.RequireBusiness(_ctx, Permissions.ProductsEdit);
+            if (guard != null) return Error(guard.Status, guard.Code, guard.Message);
+
             var product = await _db.Products.Include(p => p.Store).FirstOrDefaultAsync(p => p.Id == id);
+            if (product == null) return Error(404, "PRODUCT_NOT_FOUND", "المنتج غير موجود");
 
-            if (product == null)
-            {
-                return NotFound(new { detail = "المنتج غير موجود" });
-            }
-
-            if (product.Store.OwnerId != userId && User.FindFirst(ClaimTypes.Role)?.Value != "admin")
-            {
-                return Forbid();
-            }
+            // Authorize by the product's store belonging to the active account — never UserId.
+            if (product.Store.AccountId != _ctx.AccountId)
+                return Error(403, "ACCOUNT_ACCESS_DENIED", "لا تملك صلاحية تعديل هذا المنتج");
 
             product.Name = req.Name;
             product.Description = req.Description ?? product.Description;
@@ -251,32 +249,53 @@ namespace Shoofha.WebApi.Controllers
             product.IsActive = req.IsActive;
 
             await _db.SaveChangesAsync();
+            await _cache.RemoveAsync("products_list_*");
 
-            return Ok(product);
+            return Ok(ToDto(product, product.Store.Name));
         }
 
         [Authorize]
+        [RequireAccountContext]
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteProduct(string id)
         {
-            var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            var guard = AccountGuards.RequireBusiness(_ctx, Permissions.ProductsDelete);
+            if (guard != null) return Error(guard.Status, guard.Code, guard.Message);
+
             var product = await _db.Products.Include(p => p.Store).FirstOrDefaultAsync(p => p.Id == id);
+            if (product == null) return Error(404, "PRODUCT_NOT_FOUND", "المنتج غير موجود");
 
-            if (product == null)
-            {
-                return NotFound(new { detail = "المنتج غير موجود" });
-            }
+            if (product.Store.AccountId != _ctx.AccountId)
+                return Error(403, "ACCOUNT_ACCESS_DENIED", "لا تملك صلاحية حذف هذا المنتج");
 
-            if (product.Store.OwnerId != userId && User.FindFirst(ClaimTypes.Role)?.Value != "admin")
-            {
-                return Forbid();
-            }
-
-            // Soft delete/deactivate
-            product.IsActive = false;
+            product.IsActive = false; // soft delete
             await _db.SaveChangesAsync();
+            await _cache.RemoveAsync("products_list_*");
 
             return NoContent();
         }
+
+        // ---- helpers ----
+        private static ProductResponseDto ToDto(Product p, string storeName) => new()
+        {
+            Id = p.Id,
+            StoreId = p.StoreId,
+            StoreName = storeName,
+            Name = p.Name,
+            Description = p.Description,
+            Price = p.Price,
+            DiscountPrice = p.DiscountPrice,
+            Category = p.Category,
+            Subcategory = p.Subcategory,
+            ImageUrl = p.ImageUrl,
+            Stock = p.Stock,
+            Sizes = p.Sizes,
+            Brand = p.Brand,
+            ViewsCount = p.ViewsCount,
+            CreatedAt = p.CreatedAt
+        };
+
+        private IActionResult Error(int status, string code, string message) =>
+            StatusCode(status, new { code, message, detail = message, errors = new { } });
     }
 }

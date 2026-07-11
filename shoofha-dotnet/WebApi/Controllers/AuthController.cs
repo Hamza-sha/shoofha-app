@@ -12,6 +12,7 @@ using Shoofha.Application.DTOs;
 using Shoofha.Application.Interfaces;
 using Shoofha.Domain.Entities;
 using Shoofha.Infrastructure.Data;
+using Shoofha.Infrastructure.Services;
 
 namespace Shoofha.WebApi.Controllers
 {
@@ -70,20 +71,18 @@ namespace Shoofha.WebApi.Controllers
                 await _db.Users.AnyAsync(u => u.Phone == req.Phone))
                 return Error(400, "PHONE_ALREADY_EXISTS", "رقم الهاتف مسجل مسبقاً");
 
-            var user = new User
-            {
-                Name = req.Name,
-                Email = req.Email,
-                Phone = req.Phone,
-                Role = "user"
-            };
-            user.PasswordHash = _hasher.HashPassword(user, req.Password);
-
             // Atomic: User + Personal Account + Owner membership + active-account.
             // Tokens are issued ONLY after the transaction commits, so a failure
-            // never leaves a User without an Account (or vice versa).
-            await using (var tx = await _db.Database.BeginTransactionAsync())
+            // never leaves a User without an Account (or vice versa). Bounded retry
+            // on the rare concurrent-username unique-violation (regenerate + retry).
+            User? user = null;
+            const int maxAttempts = 3;
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
             {
+                user = new User { Name = req.Name, Email = req.Email, Phone = req.Phone, Role = "user" };
+                user.PasswordHash = _hasher.HashPassword(user, req.Password);
+
+                await using var tx = await _db.Database.BeginTransactionAsync();
                 try
                 {
                     _db.Users.Add(user);
@@ -93,6 +92,12 @@ namespace Shoofha.WebApi.Controllers
                     await _db.SaveChangesAsync();
 
                     await tx.CommitAsync();
+                    break; // success
+                }
+                catch (DbUpdateException ex) when (PgErrors.IsUsernameUniqueViolation(ex) && attempt < maxAttempts)
+                {
+                    await tx.RollbackAsync();
+                    _db.ChangeTracker.Clear(); // discard tracked user/account; retry fresh
                 }
                 catch (Exception ex)
                 {
@@ -102,7 +107,7 @@ namespace Shoofha.WebApi.Controllers
                 }
             }
 
-            var tokens = await IssueTokensAsync(user);
+            var tokens = await IssueTokensAsync(user!);
             return StatusCode(201, tokens);
         }
 

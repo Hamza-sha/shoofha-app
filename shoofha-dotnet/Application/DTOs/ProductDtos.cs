@@ -5,7 +5,9 @@ namespace Shoofha.Application.DTOs
 {
     public class ProductCreateDto
     {
-        public string StoreId { get; set; } = null!;
+        // Optional: the server resolves the store from the active business account.
+        // If supplied it must match that store, else the request is rejected.
+        public string? StoreId { get; set; }
         public string Name { get; set; } = null!;
         public string? Description { get; set; }
         public double Price { get; set; }

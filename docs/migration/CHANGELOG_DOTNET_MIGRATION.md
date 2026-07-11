@@ -82,3 +82,19 @@ Sprint 1 commit hash: `2c331b5`.
 - Verified live on Docker (18-step flow) + DB invariants (0 orphans/dupes) + tests 48/48.
 - Legacy still on Store.OwnerId + User.Role (documented in HANDOFF); soft refs kept nullable; FK
   migration deferred to B2B. Latest safe checkpoint: the B2A commit.
+
+## Checkpoint B2B1 — account-scoped business ownership & authorization
+- Merchant Store + Product endpoints now authorize by the ACTIVE BUSINESS ACCOUNT
+  (`[RequireAccountContext]` + `AccountGuards.RequireBusiness` + `Store.AccountId == ctx.AccountId`),
+  not Store.OwnerId/User.Role. Public browsing unchanged. Products return DTOs (fixed raw-entity leak).
+- CreateStore attaches Store.AccountId (OwnerId = compat/audit); one store per business account;
+  Personal/Creator → 403 BUSINESS_ACCOUNT_REQUIRED. ProductCreateDto.StoreId optional (server-resolved).
+- Permissions extended (store.create/delete, reels.*) with B2B1 role mapping; centralized.
+- Migration AddStoreAccountForeignKey: FK Store.AccountId→Account (Restrict) + OwnerId index
+  unique→non-unique (User↔Store one-to-many; removed unused User.Store nav). Clone-tested; 0 drops.
+- Username concurrency: bounded retry on PG 23505 in signup + POST /accounts. Account-creation abuse
+  control: rate limit + configurable Accounts:MaxPerUser (default 20).
+- Verified live: same-user Personal-vs-Business isolation (403 vs 200/201), foreign-account edit 403,
+  OwnerId-alone no longer grants access, public browse 200, restart persistence, FK Restrict. Tests 58/58.
+- Remaining legacy (documented): Messages/Orders/Live still on OwnerId/Role (deferred); UsersController
+  has_store + MerchantAnalyticsController legacy route = compatibility-only.

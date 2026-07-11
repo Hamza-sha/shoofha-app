@@ -930,8 +930,7 @@ namespace Shoofha.WebApi.Migrations
 
                     b.HasIndex("Category");
 
-                    b.HasIndex("OwnerId")
-                        .IsUnique();
+                    b.HasIndex("OwnerId");
 
                     b.HasIndex("Slug")
                         .IsUnique();
@@ -1349,9 +1348,14 @@ namespace Shoofha.WebApi.Migrations
 
             modelBuilder.Entity("Shoofha.Domain.Entities.Store", b =>
                 {
+                    b.HasOne("Shoofha.Domain.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Shoofha.Domain.Entities.User", "Owner")
-                        .WithOne("Store")
-                        .HasForeignKey("Shoofha.Domain.Entities.Store", "OwnerId")
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
@@ -1426,8 +1430,6 @@ namespace Shoofha.WebApi.Migrations
                     b.Navigation("Notifications");
 
                     b.Navigation("Orders");
-
-                    b.Navigation("Store");
                 });
 #pragma warning restore 612, 618
         }

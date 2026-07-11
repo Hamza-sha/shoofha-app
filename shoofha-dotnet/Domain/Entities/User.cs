@@ -26,7 +26,8 @@ namespace Shoofha.Domain.Entities
         public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 
         // Relationships
-        public Store? Store { get; set; }
+        // NOTE: a User may own Stores across multiple Business Accounts, so there is no
+        // single User.Store navigation. Ownership is via Store.AccountId (+ legacy Store.OwnerId).
         public ICollection<CartItem> CartItems { get; set; } = new List<CartItem>();
         public ICollection<Order> Orders { get; set; } = new List<Order>();
         public ICollection<Notification> Notifications { get; set; } = new List<Notification>();
