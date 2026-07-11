@@ -4,7 +4,7 @@ _Last updated: 2026-07-12. Keep this file current after every milestone._
 
 ## Branch & commits
 - Branch: `claude/dotnet-production-migration`
-- **Checkpoint B2A commit: appended by the commit landing this update (see git log) — current HEAD / latest safe checkpoint (build-green, DB migrated, tests 48/48).**
+- **Checkpoint B2A commit: `ea0d4fd`** — current HEAD / latest safe checkpoint (build-green, DB migrated, tests 48/48). (Hash line recorded in a tiny follow-up commit.)
 - Safety tag before B2A: `safe/b1-checkpoint` → `b3c164a`.
 - Checkpoint B1 (accounts + backfill): `5936c03` (+ `b3c164a` handoff)
 - Checkpoint B0 (EF migrations baseline): `7026cfa` (+ `537b236` handoff)
