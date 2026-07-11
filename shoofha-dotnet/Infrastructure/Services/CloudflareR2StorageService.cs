@@ -4,32 +4,58 @@ using System.Threading.Tasks;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Shoofha.Application.Interfaces;
 
 namespace Shoofha.Infrastructure.Services
 {
+    /// <summary>
+    /// Cloudflare R2 (S3-compatible) storage. The S3 client is created lazily so
+    /// that a controller which merely *injects* this service (e.g. StoresController)
+    /// never fails to construct when R2 credentials are absent — previously the
+    /// constructor threw "Value for ServiceURL is not a valid URL" and 500'd every
+    /// StoresController request in local/dev environments. Uploads themselves fail
+    /// loudly (StorageNotConfiguredException) when credentials are missing, so we
+    /// never pretend an upload succeeded.
+    /// </summary>
     public class CloudflareR2StorageService : IStorageService
     {
-        private readonly IAmazonS3 _s3Client;
+        private readonly string _accountId;
+        private readonly string _accessKey;
+        private readonly string _secretKey;
         private readonly string _bucketName;
         private readonly string _publicUrl;
+        private readonly ILogger<CloudflareR2StorageService> _logger;
+        private readonly Lazy<IAmazonS3> _s3Client;
 
-        public CloudflareR2StorageService(IConfiguration config)
+        public CloudflareR2StorageService(IConfiguration config, ILogger<CloudflareR2StorageService> logger)
         {
-            var accountId = config["CloudflareR2:AccountId"] ?? "";
-            var accessKey = config["CloudflareR2:AccessKey"] ?? "";
-            var secretKey = config["CloudflareR2:SecretKey"] ?? "";
+            _accountId = config["CloudflareR2:AccountId"] ?? "";
+            _accessKey = config["CloudflareR2:AccessKey"] ?? "";
+            _secretKey = config["CloudflareR2:SecretKey"] ?? "";
             _bucketName = config["CloudflareR2:BucketName"] ?? "shoofha-bucket";
             _publicUrl = config["CloudflareR2:PublicUrl"] ?? "https://cdn.shoofha.com";
+            _logger = logger;
 
-            var s3Config = new AmazonS3Config
+            _s3Client = new Lazy<IAmazonS3>(() =>
             {
-                ServiceURL = $"https://{accountId}.r2.cloudflarestorage.com",
-                ForcePathStyle = true
-            };
+                if (!IsConfigured)
+                    throw new StorageNotConfiguredException(
+                        "Cloudflare R2 is not configured (missing AccountId/AccessKey/SecretKey).");
 
-            _s3Client = new AmazonS3Client(accessKey, secretKey, s3Config);
+                var s3Config = new AmazonS3Config
+                {
+                    ServiceURL = $"https://{_accountId}.r2.cloudflarestorage.com",
+                    ForcePathStyle = true
+                };
+                return new AmazonS3Client(_accessKey, _secretKey, s3Config);
+            });
         }
+
+        public bool IsConfigured =>
+            !string.IsNullOrEmpty(_accountId) &&
+            !string.IsNullOrEmpty(_accessKey) &&
+            !string.IsNullOrEmpty(_secretKey);
 
         public async Task<string> UploadFileAsync(Stream fileStream, string fileName, string contentType)
         {
@@ -43,26 +69,31 @@ namespace Shoofha.Infrastructure.Services
                 DisablePayloadSigning = true // Critical for Cloudflare R2 compatibility
             };
 
-            await _s3Client.PutObjectAsync(request);
-
+            await _s3Client.Value.PutObjectAsync(request);
             return $"{_publicUrl.TrimEnd('/')}/{uniqueFileName}";
         }
 
         public async Task DeleteFileAsync(string fileUrl)
         {
             if (string.IsNullOrEmpty(fileUrl)) return;
+            if (!IsConfigured)
+            {
+                _logger.LogWarning("DeleteFileAsync skipped: R2 not configured.");
+                return;
+            }
 
-            // Extract the Key from the full URL
             var uri = new Uri(fileUrl);
             var key = uri.AbsolutePath.TrimStart('/');
-
-            var request = new DeleteObjectRequest
+            await _s3Client.Value.DeleteObjectAsync(new DeleteObjectRequest
             {
                 BucketName = _bucketName,
                 Key = key
-            };
-
-            await _s3Client.DeleteObjectAsync(request);
+            });
         }
+    }
+
+    public class StorageNotConfiguredException : Exception
+    {
+        public StorageNotConfiguredException(string message) : base(message) { }
     }
 }
