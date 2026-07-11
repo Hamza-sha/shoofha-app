@@ -98,3 +98,19 @@ Sprint 1 commit hash: `2c331b5`.
   OwnerId-alone no longer grants access, public browse 200, restart persistence, FK Restrict. Tests 58/58.
 - Remaining legacy (documented): Messages/Orders/Live still on OwnerId/Role (deferred); UsersController
   has_store + MerchantAnalyticsController legacy route = compatibility-only.
+
+## Checkpoint B2B2 — account-scoped buyer commerce & social state
+- Buyer state now scoped to the active ACCOUNT (not User): Cart, buyer Orders, Reviews, Follows,
+  Saved products/content. Migration AddBuyerAccountScoping (additive): CartItem.AccountId,
+  Order.BuyerAccountId + snapshots (BuyerDisplayName/StoreName/OrderItem.ProductName),
+  Review.AuthorAccountId, StoreFollow.FollowerAccountId; new AccountSavedProducts/Contents tables;
+  cart/follow unique indexes User→Account. Legacy UserId kept as compat/audit. 0 drops. Clone-tested.
+- Idempotent buyer-scope backfill → each user's PERSONAL account (never business); order snapshots.
+- Controllers [RequireAccountContext]: Cart (cart.view/edit), Orders (orders.view_own buyer /
+  orders.view seller via Store.AccountId / purchases.create to buy), Reviews (reviews.create/
+  edit_own/delete_own; safe Account author DTO, no email/phone), follow (social.follow, POST toggle +
+  DELETE), new SavedController (saved.view/manage). Orders/Reviews now DTO-only.
+- Order-history immutability via snapshots; account deletion never cascades orders. Shared-business
+  spend policy: checkout/purchases owner/admin only; viewer read-only. verification.view split from submit.
+- Verified live: P1/P2/B isolation (cart/follow/save/order), snapshots, cart-clear, 403 cross-account,
+  public reads 200, restart persistence. DB invariants 0 missing/dup/orphan. Tests 69/69.

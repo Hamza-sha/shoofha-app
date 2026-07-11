@@ -122,17 +122,16 @@ namespace Shoofha.WebApi.Controllers
             return Ok(MapStore(store, followers, products, 0.0));
         }
 
+        // The active ACCOUNT's followed stores (each account has independent follow state).
         [Authorize]
+        [RequireAccountContext]
         [HttpGet("me/following")]
         public async Task<IActionResult> GetMyFollowing(
             [FromQuery] int page = 1,
             [FromQuery(Name = "per_page")] int perPage = 50)
         {
-            var userId = CurrentUserId();
-            if (userId == null) return Unauthorized();
-
             var followedIds = await _db.StoreFollows
-                .Where(sf => sf.UserId == userId)
+                .Where(sf => sf.FollowerAccountId == _ctx.AccountId)
                 .Select(sf => sf.StoreId)
                 .ToListAsync();
 
@@ -159,7 +158,7 @@ namespace Shoofha.WebApi.Controllers
         [HttpGet("me/verification")]
         public async Task<IActionResult> GetMyVerification()
         {
-            var guard = AccountGuards.RequireBusiness(_ctx, Permissions.VerificationSubmit);
+            var guard = AccountGuards.RequireBusiness(_ctx, Permissions.VerificationView);
             if (guard != null) return Error(guard.Status, guard.Code, guard.Message);
 
             var store = await _db.Stores.AsNoTracking().FirstOrDefaultAsync(s => s.AccountId == _ctx.AccountId);
@@ -357,17 +356,21 @@ namespace Shoofha.WebApi.Controllers
             return Ok(MapStore(store, followers, products, 0.0));
         }
 
+        // Follow is a per-ACCOUNT social relationship. POST toggles (kept for the current
+        // Flutter client); DELETE explicitly unfollows. Both scoped to the active account.
         [Authorize]
+        [RequireAccountContext]
         [HttpPost("{id}/follow")]
         public async Task<IActionResult> FollowStore(string id)
         {
-            var userId = CurrentUserId();
-            if (userId == null) return Unauthorized();
+            if (!_ctx.HasPermission(Permissions.SocialFollow))
+                return Error(403, "ACCOUNT_PERMISSION_DENIED", "لا تملك الصلاحية المطلوبة");
 
             var store = await _db.Stores.FindAsync(id);
             if (store == null) return NotFoundStore();
 
-            var existing = await _db.StoreFollows.FirstOrDefaultAsync(sf => sf.UserId == userId && sf.StoreId == id);
+            var existing = await _db.StoreFollows
+                .FirstOrDefaultAsync(sf => sf.FollowerAccountId == _ctx.AccountId && sf.StoreId == id);
             if (existing != null)
             {
                 _db.StoreFollows.Remove(existing);
@@ -375,9 +378,32 @@ namespace Shoofha.WebApi.Controllers
                 return Ok(new { status = "success", followed = false, detail = "تم إلغاء المتابعة بنجاح" });
             }
 
-            _db.StoreFollows.Add(new StoreFollow { UserId = userId, StoreId = id });
+            _db.StoreFollows.Add(new StoreFollow
+            {
+                FollowerAccountId = _ctx.AccountId,
+                UserId = _ctx.UserId, // compat/audit
+                StoreId = id
+            });
             await _db.SaveChangesAsync();
             return Ok(new { status = "success", followed = true, detail = "تمت المتابعة بنجاح" });
+        }
+
+        [Authorize]
+        [RequireAccountContext]
+        [HttpDelete("{id}/follow")]
+        public async Task<IActionResult> UnfollowStore(string id)
+        {
+            if (!_ctx.HasPermission(Permissions.SocialFollow))
+                return Error(403, "ACCOUNT_PERMISSION_DENIED", "لا تملك الصلاحية المطلوبة");
+
+            var existing = await _db.StoreFollows
+                .FirstOrDefaultAsync(sf => sf.FollowerAccountId == _ctx.AccountId && sf.StoreId == id);
+            if (existing != null)
+            {
+                _db.StoreFollows.Remove(existing);
+                await _db.SaveChangesAsync();
+            }
+            return Ok(new { status = "success", followed = false });
         }
 
         // ─────────────────────────────────────────────────────────────

@@ -114,6 +114,64 @@ namespace Shoofha.WebApi.Migrations
                     b.ToTable("AccountMembers");
                 });
 
+            modelBuilder.Entity("Shoofha.Domain.Entities.AccountSavedContent", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AccountId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ContentId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
+
+                    b.HasIndex("AccountId", "ContentType", "ContentId")
+                        .IsUnique();
+
+                    b.ToTable("AccountSavedContents");
+                });
+
+            modelBuilder.Entity("Shoofha.Domain.Entities.AccountSavedProduct", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AccountId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ProductId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("AccountId", "ProductId")
+                        .IsUnique();
+
+                    b.ToTable("AccountSavedProducts");
+                });
+
             modelBuilder.Entity("Shoofha.Domain.Entities.AffiliateLink", b =>
                 {
                     b.Property<string>("Id")
@@ -303,6 +361,9 @@ namespace Shoofha.WebApi.Migrations
                     b.Property<string>("Id")
                         .HasColumnType("text");
 
+                    b.Property<string>("AccountId")
+                        .HasColumnType("text");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -319,10 +380,14 @@ namespace Shoofha.WebApi.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AccountId");
+
                     b.HasIndex("ProductId");
 
-                    b.HasIndex("UserId", "ProductId")
+                    b.HasIndex("AccountId", "ProductId")
                         .IsUnique();
+
+                    b.HasIndex("UserId", "ProductId");
 
                     b.ToTable("CartItems");
                 });
@@ -558,6 +623,12 @@ namespace Shoofha.WebApi.Migrations
                     b.Property<string>("Id")
                         .HasColumnType("text");
 
+                    b.Property<string>("BuyerAccountId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("BuyerDisplayName")
+                        .HasColumnType("text");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -581,6 +652,9 @@ namespace Shoofha.WebApi.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("StoreName")
+                        .HasColumnType("text");
+
                     b.Property<string>("StripePaymentIntentId")
                         .HasColumnType("text");
 
@@ -597,6 +671,8 @@ namespace Shoofha.WebApi.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("BuyerAccountId", "CreatedAt");
 
                     b.HasIndex("StoreId", "CreatedAt");
 
@@ -619,6 +695,9 @@ namespace Shoofha.WebApi.Migrations
 
                     b.Property<string>("ProductId")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProductName")
                         .HasColumnType("text");
 
                     b.Property<int>("Quantity")
@@ -804,6 +883,9 @@ namespace Shoofha.WebApi.Migrations
                     b.Property<string>("Id")
                         .HasColumnType("text");
 
+                    b.Property<string>("AuthorAccountId")
+                        .HasColumnType("text");
+
                     b.Property<string>("Comment")
                         .IsRequired()
                         .HasColumnType("text");
@@ -829,6 +911,8 @@ namespace Shoofha.WebApi.Migrations
                         .HasColumnType("text");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AuthorAccountId");
 
                     b.HasIndex("StoreId");
 
@@ -946,6 +1030,9 @@ namespace Shoofha.WebApi.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("FollowerAccountId")
+                        .HasColumnType("text");
+
                     b.Property<string>("StoreId")
                         .IsRequired()
                         .HasColumnType("text");
@@ -958,8 +1045,10 @@ namespace Shoofha.WebApi.Migrations
 
                     b.HasIndex("StoreId");
 
-                    b.HasIndex("UserId", "StoreId")
+                    b.HasIndex("FollowerAccountId", "StoreId")
                         .IsUnique();
+
+                    b.HasIndex("UserId", "StoreId");
 
                     b.ToTable("StoreFollows");
                 });
@@ -1089,6 +1178,17 @@ namespace Shoofha.WebApi.Migrations
                     b.Navigation("Account");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Shoofha.Domain.Entities.AccountSavedProduct", b =>
+                {
+                    b.HasOne("Shoofha.Domain.Entities.Product", "Product")
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Product");
                 });
 
             modelBuilder.Entity("Shoofha.Domain.Entities.AffiliateLink", b =>

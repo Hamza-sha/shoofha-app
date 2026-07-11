@@ -28,13 +28,27 @@ namespace Shoofha.Application.Interfaces
         public const string ReelsCreate = "reels.create";
         public const string ReelsEdit = "reels.edit";
         public const string ReelsDelete = "reels.delete";
-        public const string OrdersView = "orders.view";
+        public const string OrdersView = "orders.view";        // seller-side order listing
         public const string OrdersManage = "orders.manage";
+        public const string OrdersViewOwn = "orders.view_own";  // buyer's own order history
         public const string MessagesView = "messages.view";
         public const string MessagesSend = "messages.send";
         public const string AnalyticsView = "analytics.view";
+        public const string VerificationView = "verification.view";
         public const string VerificationSubmit = "verification.submit";
         public const string CapabilitiesManage = "capabilities.manage";
+
+        // Buyer commerce & social (Account-scoped)
+        public const string CartView = "cart.view";
+        public const string CartEdit = "cart.edit";
+        public const string CheckoutCreate = "checkout.create";   // spends money → owner/admin only for shared business
+        public const string PurchasesCreate = "purchases.create"; // spends money → owner/admin only for shared business
+        public const string ReviewsCreate = "reviews.create";
+        public const string ReviewsEditOwn = "reviews.edit_own";
+        public const string ReviewsDeleteOwn = "reviews.delete_own";
+        public const string SocialFollow = "social.follow";
+        public const string SavedView = "saved.view";
+        public const string SavedManage = "saved.manage";
     }
 
     /// <summary>Membership role → effective permission set. Single mapping used

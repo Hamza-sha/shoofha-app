@@ -13,16 +13,20 @@ namespace Shoofha.Infrastructure.Services
     /// </summary>
     public class AccountPermissionResolver : IAccountPermissionResolver
     {
-        // Viewer = read-only across the domain (analytics.view included by default policy).
+        // Viewer = read-only across the domain, incl. read-only buyer views.
         private static readonly string[] ReadOnly =
         {
             AccountView, MembersView, StoreView, ProductsView, ReelsView,
-            OrdersView, MessagesView, AnalyticsView
+            OrdersView, MessagesView, AnalyticsView, VerificationView,
+            CartView, SavedView, OrdersViewOwn
         };
 
+        // Staff = operational, incl. buyer operational actions — but NOT spending money
+        // (checkout/purchases are owner/admin-only for shared business accounts).
         private static readonly string[] StaffSet = ReadOnly.Concat(new[]
         {
-            ProductsCreate, ProductsEdit, ReelsCreate, OrdersManage, MessagesSend
+            ProductsCreate, ProductsEdit, ReelsCreate, OrdersManage, MessagesSend,
+            CartEdit, SavedManage, SocialFollow, ReviewsCreate, ReviewsEditOwn, ReviewsDeleteOwn
         }).Distinct().ToArray();
 
         private static readonly string[] ManagerSet = StaffSet.Concat(new[]
@@ -30,11 +34,12 @@ namespace Shoofha.Infrastructure.Services
             StoreEdit, ProductsDelete, ReelsEdit, ReelsDelete, VerificationSubmit
         }).Distinct().ToArray();
 
-        // Admin: all operational incl. store.create + member admin; NOT store.delete
-        // (owner-only by default policy), NOT ownership transfer/account delete.
+        // Admin: all operational incl. store.create, member admin AND spending
+        // (checkout/purchases). NOT store.delete / ownership transfer / account delete.
         private static readonly string[] AdminSet = ManagerSet.Concat(new[]
         {
-            StoreCreate, AccountEdit, MembersInvite, MembersEdit, MembersRemove, CapabilitiesManage
+            StoreCreate, AccountEdit, MembersInvite, MembersEdit, MembersRemove, CapabilitiesManage,
+            CheckoutCreate, PurchasesCreate
         }).Distinct().ToArray();
 
         // Owner = Admin set + destructive/ownership-only powers.

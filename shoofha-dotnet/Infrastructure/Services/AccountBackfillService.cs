@@ -42,7 +42,14 @@ namespace Shoofha.Infrastructure.Services
                 .AnyAsync();
             if (usersWithoutAccount) return true;
 
-            return await _db.Stores.AnyAsync(s => s.AccountId == null);
+            if (await _db.Stores.AnyAsync(s => s.AccountId == null)) return true;
+
+            // Buyer-scope backfill pending?
+            if (await _db.CartItems.AnyAsync(ci => ci.AccountId == null)) return true;
+            if (await _db.StoreFollows.AnyAsync(sf => sf.FollowerAccountId == null)) return true;
+            if (await _db.Orders.AnyAsync(o => o.BuyerAccountId == null)) return true;
+            if (await _db.Reviews.AnyAsync(r => r.AuthorAccountId == null)) return true;
+            return false;
         }
 
         public async Task<(int personalCreated, int businessCreated)> RunAsync()
@@ -57,7 +64,68 @@ namespace Shoofha.Infrastructure.Services
             _logger.LogInformation(
                 "Account backfill complete: {Personal} personal, {Business} business accounts created.",
                 personalCreated, businessCreated);
+
+            await BackfillBuyerScopesAsync();
             return (personalCreated, businessCreated);
+        }
+
+        /// <summary>
+        /// Idempotently attaches legacy User-scoped buyer state to each user's PERSONAL
+        /// account (never their business account): cart items, follows, orders, reviews.
+        /// Only touches rows whose account field is still null. Preserves all data; never
+        /// merges or deletes. Saved items are new tables with no legacy rows.
+        /// </summary>
+        private async Task BackfillBuyerScopesAsync()
+        {
+            // Map each user → their personal account id (authoritative buyer identity).
+            var personalByUser = await (
+                from m in _db.AccountMembers
+                join a in _db.Accounts on m.AccountId equals a.Id
+                where m.MembershipRole == "owner" && a.AccountType == "personal" && m.Status == "active"
+                select new { m.UserId, a.Id })
+                .ToDictionaryAsync(x => x.UserId, x => x.Id);
+
+            string? PersonalOf(string userId) =>
+                personalByUser.TryGetValue(userId, out var id) ? id : null;
+
+            int cart = 0, follows = 0, orders = 0, reviews = 0;
+
+            foreach (var ci in await _db.CartItems.Where(ci => ci.AccountId == null).ToListAsync())
+            {
+                var acc = PersonalOf(ci.UserId);
+                if (acc != null) { ci.AccountId = acc; cart++; }
+            }
+            foreach (var sf in await _db.StoreFollows.Where(sf => sf.FollowerAccountId == null).ToListAsync())
+            {
+                var acc = PersonalOf(sf.UserId);
+                if (acc != null) { sf.FollowerAccountId = acc; follows++; }
+            }
+            foreach (var o in await _db.Orders.Include(o => o.Store).Include(o => o.Items).ThenInclude(i => i.Product)
+                         .Where(o => o.BuyerAccountId == null).ToListAsync())
+            {
+                var acc = PersonalOf(o.UserId);
+                if (acc != null)
+                {
+                    o.BuyerAccountId = acc;
+                    o.BuyerDisplayName ??= (await _db.Users.FindAsync(o.UserId))?.Name;
+                    o.StoreName ??= o.Store?.Name;
+                    foreach (var it in o.Items) it.ProductName ??= it.Product?.Name;
+                    orders++;
+                }
+            }
+            foreach (var r in await _db.Reviews.Where(r => r.AuthorAccountId == null).ToListAsync())
+            {
+                var acc = PersonalOf(r.UserId);
+                if (acc != null) { r.AuthorAccountId = acc; reviews++; }
+            }
+
+            if (cart + follows + orders + reviews > 0)
+            {
+                await _db.SaveChangesAsync();
+                _logger.LogInformation(
+                    "Buyer-scope backfill: {Cart} cart items, {Follows} follows, {Orders} orders, {Reviews} reviews linked to personal accounts.",
+                    cart, follows, orders, reviews);
+            }
         }
 
         private async Task<int> BackfillPersonalAccountsAsync(HashSet<string> taken)

@@ -1,14 +1,44 @@
-# HANDOFF — Current State (Checkpoint B2B1 complete)
+# HANDOFF — Current State (Checkpoint B2B2 complete)
 
 _Last updated: 2026-07-12. Keep this file current after every milestone._
 
 ## Branch & commits
 - Branch: `claude/dotnet-production-migration`
-- **Checkpoint B2B1 commit: `473995e`** — current HEAD / latest safe checkpoint (build-green, DB migrated, tests 58/58). (Hash line recorded in a tiny follow-up commit.)
+- **Checkpoint B2B2 commit: appended by the commit landing this update (see git log) — current HEAD / latest safe checkpoint (build-green, DB migrated, tests 69/69).**
 - Safety tag: `safe/b1-checkpoint` → `b3c164a`.
-- Checkpoint B2A (signup-account + IAccountContext + AccountsController): `ea0d4fd` (+ `81e9624` handoff)
+- Checkpoint B2B1 (account-scoped store/product authz): `473995e` (+ `b0a55db` handoff)
+- Checkpoint B2A (signup-account + IAccountContext + AccountsController): `ea0d4fd`
 - Checkpoint B1 (accounts + backfill): `5936c03` · B0 (EF baseline): `7026cfa`
 - Sprint 1: `2c331b5` (+ `28f84a1` R2 fix) · Phase A docs: `df8d78f` · Snapshot: `7fc4704` · Base: `4f475b7`
+
+## Checkpoint B2B2 — account-scoped buyer commerce & social state (DONE, verified)
+- **Buyer state is now scoped to the active ACCOUNT, not the User.** Cart, Orders (buyer side),
+  Reviews, Follows, and Saved products/content each resolve by the active account.
+- **Additive migration `AddBuyerAccountScoping`**: `CartItem.AccountId`, `Order.BuyerAccountId` +
+  snapshots (`BuyerDisplayName`, `StoreName`, `OrderItem.ProductName`), `Review.AuthorAccountId`,
+  `StoreFollow.FollowerAccountId`; new tables `AccountSavedProducts`, `AccountSavedContents`.
+  Cart/Follow unique indexes moved User→Account (nullable, so no conflict on existing/legacy rows);
+  legacy `UserId` kept as compat/audit. 0 drops. Clone-tested before real DB.
+- **Idempotent buyer-scope backfill** links legacy cart/follow/order/review rows to each user's
+  PERSONAL account (never business); order snapshots backfilled from joins. (All buyer tables were
+  empty on the real DB, so it was a no-op there — logic verified by unit tests.)
+- **Controllers** carry `[RequireAccountContext]`: CartController (cart.view/cart.edit),
+  OrdersController (orders.view_own for buyer, orders.view for seller via Store.AccountId,
+  purchases.create to place an order), ReviewsController (reviews.create/edit_own/delete_own; safe
+  public Account author DTO — no email/phone; author set server-side; PUT/DELETE own only),
+  StoresController follow (social.follow; POST toggle + DELETE unfollow) + `me/following`, new
+  SavedController (saved.view/saved.manage; products + typed content). Orders/Reviews now DTO-only.
+- **Order history immutability**: buyer name, store name, product name, item price, delivery
+  address, variants are snapshotted so rename/deletion never corrupts history. Order delete policy:
+  NOT cascade on account deletion (no FK cascade; BuyerAccountId is a soft ref; snapshots stand).
+- **Shared-business purchase policy**: `checkout.create`/`purchases.create` are owner/admin ONLY
+  (managers/staff/viewers cannot spend business money); cart/saved/follow/review operational actions
+  available to staff+; viewer read-only. Centralized in `AccountPermissionResolver`.
+- **B2B1 correction**: `verification.view` split from `verification.submit` (GET vs POST).
+- **Verified live (Docker)**: same-user P1/P2/B isolation — P1 cart/follow/save/order visible to P1
+  only; P2 and B see none; switch-back restores P1; order snapshots correct; P2 GET P1's order 403;
+  cart cleared after order; unauthorized header 404; public store/product/review reads 200. DB
+  invariants: 0 missing/dup/orphan across all buyer tables. Tests 69/69.
 
 ## Checkpoint B2B1 — account-scoped business ownership & authorization (DONE, verified)
 - **Merchant Store/Product endpoints now authorize by the ACTIVE BUSINESS ACCOUNT**, not
@@ -34,13 +64,15 @@ _Last updated: 2026-07-12. Keep this file current after every milestone._
   active account; header switches are request-only. FK Restrict blocks deleting an account with a
   store. DB invariants: 0 orphan/null AccountId. Clone-tested before real DB. Tests 58/58.
 
-## Remaining legacy dependencies (post-B2B1)
-- **compatibility-only:** `UsersController` has_store (Store.OwnerId read); `MerchantAnalyticsController`
-  (`/merchant/analytics/stats`, legacy route unused by current Flutter — the live one is `/stores/me/analytics`).
-- **pending later checkpoint (out of B2B1 scope):** `MessagesController` (OwnerId), `OrdersController`
-  (Role admin), `LiveStreamsController` + `LiveShoppingHub` (OwnerId + Role). These belong to
-  Cart/Orders/Messages/Live checkpoints — explicitly deferred.
-- **safe public behavior:** public store/product/reels browsing (no account context required).
+## Remaining legacy dependencies (post-B2B2)
+- **compatibility-only (soft ref reads, not authz):** `UsersController` has_store (Store.OwnerId);
+  `MerchantAnalyticsController` legacy `/merchant/analytics/stats`; all `UserId` columns retained on
+  CartItem/Order/Review/StoreFollow as audit fields.
+- **pending later checkpoint (out of B2B2 scope):** `MessagesController` (OwnerId), `LiveStreamsController`
+  + `LiveShoppingHub` (OwnerId + Role). Messages/Notifications/Live are explicitly deferred.
+- **safe public behavior:** public store/product/review/reels browsing (no account context).
+- **tightening deferred:** make buyer AccountId columns non-nullable + add FKs (SetNull/Restrict) in a
+  later migration once all rows proven linked; `AddStoreAccountForeignKey`-style FKs for buyer tables.
 
 ## Checkpoint B2A — signup-account, IAccountContext, AccountsController (DONE, verified)
 - **Signup gap closed**: signup now atomically creates User + Personal Account + Owner member +
@@ -156,7 +188,9 @@ Multi-account + capability-based commerce. See sibling docs:
 - `20260711205513_AddAccountContext` — additive: Account.NormalizedUsername + Sql populate + unique index.
 - `20260711212457_AddStoreAccountForeignKey` — FK Store.AccountId→Account (Restrict) + OwnerId index
   unique→non-unique. Applied to real DB. Reversible (Down re-adds unique — caveat if a user gains 2 stores).
-- Deferred: `User.LastActiveAccountId` FK (SetNull, after safety review); AccountId non-nullable (after all stores proven linked).
+- `20260711215740_AddBuyerAccountScoping` — CartItem/Order/Review/StoreFollow AccountId columns +
+  order snapshots + AccountSavedProducts/Contents tables; unique indexes User→Account. Applied to real DB.
+- Deferred: buyer AccountId FKs + non-nullable tightening; `User.LastActiveAccountId` FK (SetNull).
 
 ## Commands to reproduce current state
 ```
@@ -174,7 +208,7 @@ cd shoofha-dotnet.Tests && dotnet test        # 17/17
 - `EnsureCreated` → migrations conversion required before Phase B schema changes.
 - Firestore open chat rules, payments, reels feed still pending (Sprints 2–4 of old plan, now folded into new roadmap).
 
-## EXACT next task — Checkpoint B2B2 (after approval)
+## EXACT next task — Checkpoint B2B3 / later (after approval)
 Candidates (pick per new checkpoint decision, do not bundle): (a) member-management endpoints
 (invite/edit/remove) with role gates + step-up re-auth; (b) migrate Messages/Live to account context;
 (c) Reels ownership — add nullable `Reel.AccountId` (additive, clone-tested) and a ReelsController with

@@ -6,7 +6,18 @@ namespace Shoofha.Domain.Entities
     public class Order
     {
         public string Id { get; set; } = Guid.NewGuid().ToString();
+
+        /// <summary>Legacy compatibility/audit buyer. Authoritative buyer identity is
+        /// <see cref="BuyerAccountId"/>.</summary>
         public string UserId { get; set; } = null!;
+
+        /// <summary>The buyer Account that placed this order. Nullable during backfill.</summary>
+        public string? BuyerAccountId { get; set; }
+
+        /// <summary>Immutable snapshots so order history survives account/store rename or deletion.</summary>
+        public string? BuyerDisplayName { get; set; }
+        public string? StoreName { get; set; }
+
         public string StoreId { get; set; } = null!;
         public double Total { get; set; }
         public string Status { get; set; } = "pending"; // pending, processing, shipped, delivered, cancelled
@@ -29,6 +40,8 @@ namespace Shoofha.Domain.Entities
         public string Id { get; set; } = Guid.NewGuid().ToString();
         public string OrderId { get; set; } = null!;
         public string ProductId { get; set; } = null!;
+        /// <summary>Snapshot of the product name at purchase (survives product deletion/rename).</summary>
+        public string? ProductName { get; set; }
         public int Quantity { get; set; }
         public double Price { get; set; }
         public string? SelectedSize { get; set; }

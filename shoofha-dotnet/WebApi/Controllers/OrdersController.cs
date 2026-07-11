@@ -9,37 +9,42 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Stripe;
 using Shoofha.Application.DTOs;
+using Shoofha.Application.Interfaces;
 using Shoofha.Domain.Entities;
 using Shoofha.Infrastructure.Data;
+using Shoofha.WebApi.Filters;
 
 namespace Shoofha.WebApi.Controllers
 {
     [Authorize]
+    [RequireAccountContext]
     [ApiController]
     [Route("api/v1/orders")]
     public class OrdersController : ControllerBase
     {
         private readonly ApplicationDbContext _db;
         private readonly IConfiguration _config;
+        private readonly IAccountContext _ctx;
 
-        public OrdersController(ApplicationDbContext db, IConfiguration config)
+        public OrdersController(ApplicationDbContext db, IConfiguration config, IAccountContext ctx)
         {
             _db = db;
             _config = config;
+            _ctx = ctx;
         }
 
         [HttpGet]
         public async Task<IActionResult> ListOrders([FromQuery] int page = 1, [FromQuery] int perPage = 20)
         {
-            var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            if (string.IsNullOrEmpty(userId)) return Unauthorized();
+            if (!_ctx.HasPermission(Permissions.OrdersViewOwn)) return Denied();
 
+            // Buyer order history scoped to the active account.
             var query = _db.Orders
                 .AsNoTracking()
                 .Include(o => o.Store)
                 .Include(o => o.Items)
                 .ThenInclude(oi => oi.Product)
-                .Where(o => o.UserId == userId);
+                .Where(o => o.BuyerAccountId == _ctx.AccountId);
 
             var total = await query.CountAsync();
 
@@ -54,7 +59,7 @@ namespace Shoofha.WebApi.Controllers
                 Id = o.Id,
                 UserId = o.UserId,
                 StoreId = o.StoreId,
-                StoreName = o.Store.Name,
+                StoreName = o.StoreName ?? o.Store.Name,
                 Total = o.Total,
                 Status = o.Status,
                 DeliveryAddress = o.DeliveryAddress,
@@ -66,7 +71,7 @@ namespace Shoofha.WebApi.Controllers
                 {
                     Id = oi.Id,
                     ProductId = oi.ProductId,
-                    ProductName = oi.Product.Name,
+                    ProductName = oi.ProductName ?? oi.Product.Name,
                     Price = oi.Price,
                     Quantity = oi.Quantity,
                     SelectedSize = oi.SelectedSize,
@@ -86,7 +91,6 @@ namespace Shoofha.WebApi.Controllers
         [HttpGet("{id}")]
         public async Task<IActionResult> GetOrder(string id)
         {
-            var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
             var order = await _db.Orders
                 .AsNoTracking()
                 .Include(o => o.Store)
@@ -94,22 +98,20 @@ namespace Shoofha.WebApi.Controllers
                 .ThenInclude(oi => oi.Product)
                 .FirstOrDefaultAsync(o => o.Id == id);
 
-            if (order == null)
-            {
-                return NotFound(new { detail = "الطلب غير موجود" });
-            }
+            if (order == null) return Error(404, "ORDER_NOT_FOUND", "الطلب غير موجود");
 
-            if (order.UserId != userId && User.FindFirst(ClaimTypes.Role)?.Value != "admin")
-            {
-                return Forbid();
-            }
+            // Buyer (own account) OR seller (the order's store belongs to the active account).
+            var isBuyer = order.BuyerAccountId == _ctx.AccountId && _ctx.HasPermission(Permissions.OrdersViewOwn);
+            var isSeller = order.Store.AccountId == _ctx.AccountId && _ctx.HasPermission(Permissions.OrdersView);
+            if (!isBuyer && !isSeller)
+                return Error(403, "ACCOUNT_ACCESS_DENIED", "لا تملك صلاحية الوصول إلى هذا الطلب");
 
-            var response = new OrderResponseDto
+            return Ok(new OrderResponseDto
             {
                 Id = order.Id,
                 UserId = order.UserId,
                 StoreId = order.StoreId,
-                StoreName = order.Store.Name,
+                StoreName = order.StoreName ?? order.Store.Name,
                 Total = order.Total,
                 Status = order.Status,
                 DeliveryAddress = order.DeliveryAddress,
@@ -121,37 +123,42 @@ namespace Shoofha.WebApi.Controllers
                 {
                     Id = oi.Id,
                     ProductId = oi.ProductId,
-                    ProductName = oi.Product.Name,
+                    ProductName = oi.ProductName ?? oi.Product.Name,
                     Price = oi.Price,
                     Quantity = oi.Quantity,
                     SelectedSize = oi.SelectedSize,
                     SelectedColor = oi.SelectedColor
                 }).ToList()
-            };
-
-            return Ok(response);
+            });
         }
 
         [HttpPost]
         public async Task<IActionResult> CreateOrder([FromBody] OrderCreateDto req)
         {
-            var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            if (string.IsNullOrEmpty(userId)) return Unauthorized();
+            // Spending money requires the purchase permission (owner/admin on shared business accounts).
+            if (!_ctx.HasPermission(Permissions.PurchasesCreate)) return Denied();
 
             if (req.Items == null || req.Items.Count == 0)
-            {
-                return BadRequest(new { detail = "يجب إضافة منتجات لإنشاء الطلب" });
-            }
+                return Error(400, "EMPTY_ORDER", "يجب إضافة منتجات لإنشاء الطلب");
+
+            // Validate the target store exists (seller side is Store.AccountId; buyer is the active account).
+            var store = await _db.Stores.FindAsync(req.StoreId);
+            if (store == null) return Error(404, "STORE_NOT_FOUND", "المتجر غير موجود");
+
+            var buyerName = (await _db.Accounts.AsNoTracking()
+                .FirstOrDefaultAsync(a => a.Id == _ctx.AccountId))?.DisplayName;
 
             using var transaction = await _db.Database.BeginTransactionAsync();
-
             try
             {
                 double total = 0.0;
                 var order = new Order
                 {
-                    UserId = userId,
+                    UserId = _ctx.UserId,            // compat/audit
+                    BuyerAccountId = _ctx.AccountId,  // authoritative buyer identity
+                    BuyerDisplayName = buyerName,     // immutable snapshot
                     StoreId = req.StoreId,
+                    StoreName = store.Name,           // immutable snapshot
                     DeliveryAddress = req.DeliveryAddress,
                     Notes = req.Notes,
                     PaymentMethod = req.PaymentMethod,
@@ -167,41 +174,33 @@ namespace Shoofha.WebApi.Controllers
                 {
                     var product = await _db.Products.FindAsync(reqItem.ProductId);
                     if (product == null)
-                    {
-                        return NotFound(new { detail = $"المنتج {reqItem.ProductId} غير موجود" });
-                    }
-
+                        return Error(404, "PRODUCT_NOT_FOUND", $"المنتج {reqItem.ProductId} غير موجود");
                     if (product.Stock < reqItem.Quantity)
-                    {
-                        return BadRequest(new { detail = $"المخزون غير كافٍ للمنتج {product.Name} (المتبقي: {product.Stock})" });
-                    }
+                        return Error(400, "INSUFFICIENT_STOCK", $"المخزون غير كافٍ للمنتج {product.Name} (المتبقي: {product.Stock})");
 
-                    // Subtract stock atomically inside transaction
-                    product.Stock -= reqItem.Quantity;
-
+                    product.Stock -= reqItem.Quantity; // atomic inside transaction
                     var price = product.DiscountPrice ?? product.Price;
                     total += price * reqItem.Quantity;
 
-                    var orderItem = new OrderItem
+                    orderItems.Add(new OrderItem
                     {
                         OrderId = order.Id,
                         ProductId = reqItem.ProductId,
+                        ProductName = product.Name, // immutable snapshot
                         Quantity = reqItem.Quantity,
                         Price = price,
                         SelectedSize = reqItem.SelectedSize,
                         SelectedColor = reqItem.SelectedColor
-                    };
-                    orderItems.Add(orderItem);
+                    });
                 }
 
                 _db.OrderItems.AddRange(orderItems);
                 order.Total = Math.Round(total, 2);
 
-                // Clear user's CartItems for the ordered products
+                // Clear the ACTIVE ACCOUNT's cart for the ordered products.
                 var orderedProductIds = req.Items.Select(i => i.ProductId).ToList();
-                var cartItemsToRemove = _db.CartItems
-                    .Where(ci => ci.UserId == userId && orderedProductIds.Contains(ci.ProductId));
-                _db.CartItems.RemoveRange(cartItemsToRemove);
+                _db.CartItems.RemoveRange(_db.CartItems
+                    .Where(ci => ci.AccountId == _ctx.AccountId && orderedProductIds.Contains(ci.ProductId)));
 
                 await _db.SaveChangesAsync();
 
@@ -220,7 +219,7 @@ namespace Shoofha.WebApi.Controllers
                         Metadata = new Dictionary<string, string>
                         {
                             { "order_id", order.Id },
-                            { "user_id", userId }
+                            { "buyer_account_id", _ctx.AccountId }
                         }
                     };
 
@@ -234,14 +233,12 @@ namespace Shoofha.WebApi.Controllers
 
                 await transaction.CommitAsync();
 
-                var store = await _db.Stores.FindAsync(req.StoreId);
-
                 return StatusCode(201, new OrderResponseDto
                 {
                     Id = order.Id,
                     UserId = order.UserId,
                     StoreId = order.StoreId,
-                    StoreName = store?.Name ?? "متجر شوفها",
+                    StoreName = order.StoreName ?? "متجر شوفها",
                     Total = order.Total,
                     Status = order.Status,
                     DeliveryAddress = order.DeliveryAddress,
@@ -261,11 +258,16 @@ namespace Shoofha.WebApi.Controllers
                     }).ToList()
                 });
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 await transaction.RollbackAsync();
-                return StatusCode(500, new { detail = $"حدث خطأ أثناء إتمام الطلب: {ex.Message}" });
+                return Error(500, "ORDER_FAILED", "حدث خطأ أثناء إتمام الطلب");
             }
         }
+
+        // ---- helpers ----
+        private IActionResult Denied() => Error(403, "ACCOUNT_PERMISSION_DENIED", "لا تملك الصلاحية المطلوبة");
+        private IActionResult Error(int status, string code, string message) =>
+            StatusCode(status, new { code, message, detail = message, errors = new { } });
     }
 }

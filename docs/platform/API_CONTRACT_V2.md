@@ -59,3 +59,16 @@ under the user's Personal account; merchant actions under the Business account.
 No `/v2` path split — same `/api/v1` base, additive. Existing shipped Flutter screens keep
 working; account header is optional on legacy routes until Phase B flips them to required
 per the roadmap.
+
+## Buyer commerce & social (B2B2 — IMPLEMENTED, [RequireAccountContext])
+All resolve by the ACTIVE account; public reads stay public.
+- Cart: `GET /cart`, `POST /cart`, `PUT /cart/{itemId}`, `DELETE /cart/{itemId}`, `DELETE /cart` (cart.view/cart.edit).
+- Orders (buyer): `GET /orders`, `GET /orders/{id}` (orders.view_own; seller also via Store.AccountId+orders.view),
+  `POST /orders` (purchases.create; buyer=BuyerAccountId; snapshots buyer/store/product names). Card payment unchanged (not productionized).
+- Reviews: `POST /reviews` (reviews.create; verified-purchase gate; AuthorAccountId server-set),
+  `PUT /reviews/{id}` (reviews.edit_own), `DELETE /reviews/{id}` (reviews.delete_own). Public `GET /reviews` shows SAFE Account author (username/display/type/verified — no email/phone).
+- Follows: `POST /stores/{id}/follow` (toggle), `DELETE /stores/{id}/follow` (social.follow); `GET /stores/me/following` account-scoped.
+- Saved: `GET /saved/products`, `POST|DELETE /saved/products/{productId}` (saved.view/saved.manage);
+  `GET /saved/content`, `POST|DELETE /saved/content/{type}/{id}` (typed: reel|store).
+Shared-business spend policy: checkout.create/purchases.create = owner/admin only; operational buyer
+actions = staff+; viewer read-only.

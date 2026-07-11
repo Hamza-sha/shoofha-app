@@ -69,3 +69,14 @@ All real-time and side-channel surfaces must respect the same validated account 
   `ACCOUNT_TYPE_INVALID` (400), `ACCOUNT_PERMISSION_DENIED`.
 - **Deferred to B2B**: applying `[RequireAccountContext]` + permission gates to merchant resources
   (still on Store.OwnerId), member-management endpoints, step-up re-auth, short-TTL membership cache.
+
+## B2B2 buyer-scope status
+- Buyer state (cart, orders, reviews, follows, saved) is Account-scoped and isolated across a single
+  user's multiple accounts (verified). Author/buyer identity is server-set from IAccountContext — a
+  client cannot supply AuthorAccountId/BuyerAccountId.
+- Public review/order DTOs expose only safe Account identity (username, display_name, avatar_url,
+  account_type, verification) — never User email/phone.
+- Spend permissions (checkout.create, purchases.create) restricted to owner/admin on shared business
+  accounts. Order history is immutable via snapshots; account deletion never cascades orders.
+- New buyer error codes: BUSINESS_ACCOUNT_REQUIRED (reused), INSUFFICIENT_STOCK, REVIEW_* , ORDER_*,
+  CART_ITEM_NOT_FOUND, CONTENT_TYPE_INVALID.

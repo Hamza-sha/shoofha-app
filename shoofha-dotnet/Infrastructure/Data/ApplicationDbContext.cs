@@ -35,6 +35,8 @@ namespace Shoofha.Infrastructure.Data
         public DbSet<Referral> Referrals { get; set; } = null!;
         public DbSet<AffiliateLink> AffiliateLinks { get; set; } = null!;
         public DbSet<UserStyleDna> UserStyleDnas { get; set; } = null!;
+        public DbSet<AccountSavedProduct> AccountSavedProducts { get; set; } = null!;
+        public DbSet<AccountSavedContent> AccountSavedContents { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -103,8 +105,11 @@ namespace Shoofha.Infrastructure.Data
             // StoreFollow Configurations
             modelBuilder.Entity<StoreFollow>(entity =>
             {
-                entity.HasIndex(sf => new { sf.UserId, sf.StoreId }).IsUnique();
-                
+                // Account-scoped follow: unique per (FollowerAccount, Store). Legacy
+                // (UserId, StoreId) becomes a non-unique lookup.
+                entity.HasIndex(sf => new { sf.FollowerAccountId, sf.StoreId }).IsUnique();
+                entity.HasIndex(sf => new { sf.UserId, sf.StoreId });
+
                 entity.HasOne(sf => sf.Store)
                     .WithMany(s => s.Followers)
                     .HasForeignKey(sf => sf.StoreId)
@@ -127,7 +132,12 @@ namespace Shoofha.Infrastructure.Data
             // CartItem Configurations
             modelBuilder.Entity<CartItem>(entity =>
             {
-                entity.HasIndex(ci => new { ci.UserId, ci.ProductId }).IsUnique();
+                // Account-scoped cart: one row per (Account, Product). Legacy (UserId,ProductId)
+                // is now a non-unique lookup (a user may hold the same product in carts of
+                // different accounts).
+                entity.HasIndex(ci => new { ci.AccountId, ci.ProductId }).IsUnique();
+                entity.HasIndex(ci => new { ci.UserId, ci.ProductId });
+                entity.HasIndex(ci => ci.AccountId);
 
                 entity.HasOne(ci => ci.User)
                     .WithMany(u => u.CartItems)
@@ -140,12 +150,29 @@ namespace Shoofha.Infrastructure.Data
                     .OnDelete(DeleteBehavior.Cascade);
             });
 
+            // Saved items (Account-scoped)
+            modelBuilder.Entity<AccountSavedProduct>(entity =>
+            {
+                entity.HasIndex(sp => new { sp.AccountId, sp.ProductId }).IsUnique();
+                entity.HasIndex(sp => sp.AccountId);
+                entity.HasOne(sp => sp.Product)
+                    .WithMany()
+                    .HasForeignKey(sp => sp.ProductId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+            modelBuilder.Entity<AccountSavedContent>(entity =>
+            {
+                entity.HasIndex(sc => new { sc.AccountId, sc.ContentType, sc.ContentId }).IsUnique();
+                entity.HasIndex(sc => sc.AccountId);
+            });
+
             // Order Configurations
             modelBuilder.Entity<Order>(entity =>
             {
                 entity.HasIndex(o => o.UserId);
                 entity.HasIndex(o => new { o.StoreId, o.CreatedAt });
                 entity.HasIndex(o => new { o.UserId, o.CreatedAt });
+                entity.HasIndex(o => new { o.BuyerAccountId, o.CreatedAt }); // buyer order history
 
                 entity.HasOne(o => o.User)
                     .WithMany(u => u.Orders)
@@ -205,6 +232,7 @@ namespace Shoofha.Infrastructure.Data
             modelBuilder.Entity<Review>(entity =>
             {
                 entity.HasIndex(re => new { re.ProductId, re.CreatedAt });
+                entity.HasIndex(re => re.AuthorAccountId);
                 
                 entity.HasOne(re => re.User)
                     .WithMany()

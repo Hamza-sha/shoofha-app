@@ -96,9 +96,15 @@ Docker service starts · the real user flow is verified · docs updated · focus
   `Store.AccountId == ctx.AccountId`. `Store.OwnerId` is compat/audit only (non-unique now; FK
   `Store.AccountId → Account` Restrict exists). Do NOT reintroduce OwnerId/UserId as an authz source
   for stores/products. A user may own stores across multiple business accounts.
-- **Still legacy (migrate later, don't break):** Messages/Orders/Live use `Store.OwnerId`/`User.Role`;
-  `UsersController.has_store` + `MerchantAnalyticsController` legacy route are compatibility-only.
-  See docs/platform/HANDOFF_CURRENT_STATE.md for the exact list.
+- **Buyer state is account-scoped (B2B2):** Cart, buyer Orders, Reviews, Follows, Saved use
+  `[RequireAccountContext]` and resolve by the active account (Cart.AccountId, Order.BuyerAccountId,
+  Review.AuthorAccountId, StoreFollow.FollowerAccountId, AccountSavedProducts/Contents). Author/buyer
+  identity is server-set — never trust a client-supplied AuthorAccountId/BuyerAccountId. Public
+  review/order DTOs show only safe Account identity (no User email/phone). Spend (checkout/purchases)
+  = owner/admin only on shared business accounts; order history is snapshot-immutable.
+- **Still legacy (migrate later, don't break):** Messages/Live use `Store.OwnerId`/`User.Role`;
+  `UsersController.has_store` + `MerchantAnalyticsController` legacy route + all `UserId` audit
+  columns are compatibility-only. See docs/platform/HANDOFF_CURRENT_STATE.md for the exact list.
 
 ## Platform direction (approved product vision — Phase A designed 2026-07-11)
 Shoofha is a multi-account, capability-based social-commerce + local-discovery platform,

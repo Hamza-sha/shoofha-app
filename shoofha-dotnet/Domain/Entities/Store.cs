@@ -52,7 +52,14 @@ namespace Shoofha.Domain.Entities
     public class StoreFollow
     {
         public string Id { get; set; } = Guid.NewGuid().ToString();
+
+        /// <summary>Legacy compatibility/audit follower. Authoritative follower is
+        /// <see cref="FollowerAccountId"/>.</summary>
         public string UserId { get; set; } = null!;
+
+        /// <summary>The Account that follows the store. Nullable during backfill.</summary>
+        public string? FollowerAccountId { get; set; }
+
         public string StoreId { get; set; } = null!;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
