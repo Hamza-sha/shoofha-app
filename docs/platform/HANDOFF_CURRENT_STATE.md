@@ -4,7 +4,7 @@ _Last updated: 2026-07-11. Keep this file current after every milestone._
 
 ## Branch & commits
 - Branch: `claude/dotnet-production-migration`
-- **Checkpoint B1 commit: appended by the commit landing this update (see git log) — current HEAD / latest safe checkpoint.**
+- **Checkpoint B1 commit: `5936c03`** — current HEAD / latest safe checkpoint (build-green, DB migrated + backfilled, tests 22/22). (Hash line recorded in a tiny follow-up commit.)
 - Checkpoint B0 (EF migrations baseline): `7026cfa` (+ `537b236` handoff)
 - Sprint 1 runtime fix (R2 lazy init): `28f84a1` · Sprint 1 foundation: `2c331b5`
 - Phase A docs: `df8d78f` · Snapshot of original user work: `7fc4704` · Base master: `4f475b7`
