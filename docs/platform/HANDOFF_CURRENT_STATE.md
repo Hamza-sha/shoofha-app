@@ -4,7 +4,7 @@ _Last updated: 2026-07-13. Keep this file current after every milestone._
 
 ## Branch & commits
 - Branch: `claude/dotnet-production-migration`
-- **Checkpoint B2B3 commit: appended by the commit landing this update (see git log) — current HEAD / latest safe checkpoint (build-green, DB migrated, tests 83/83).**
+- **Checkpoint B2B3 commit: `0c29c5a`** — current HEAD / latest safe checkpoint (build-green, DB migrated, tests 83/83). (Hash recorded in a tiny follow-up commit.)
 - B2B2 hardening (Part A): `c9719f1`
 - Checkpoint B2B2 (buyer commerce): `8d27210` (+ `92a3e53` handoff)
 
