@@ -65,21 +65,27 @@ namespace Shoofha.WebApi.Controllers
                 orderby a.CreatedAt
                 select new { a, m.MembershipRole }).ToListAsync();
 
-            var items = rows.Select(r => new AccountListItemDto
+            var items = new List<AccountListItemDto>();
+            foreach (var r in rows)
             {
-                Id = r.a.Id,
-                Username = r.a.Username,
-                DisplayName = r.a.DisplayName,
-                AvatarUrl = r.a.AvatarUrl,
-                AccountType = r.a.AccountType,
-                Status = r.a.Status,
-                IsVerified = r.a.IsVerified,
-                MembershipRole = r.MembershipRole,
-                Permissions = _perms.ForRole(r.MembershipRole).ToList(),
-                IsActive = r.a.Id == activeId,
-                UnreadMessagesCount = null,      // not truthfully implemented yet
-                UnreadNotificationsCount = null
-            }).ToList();
+                items.Add(new AccountListItemDto
+                {
+                    Id = r.a.Id,
+                    Username = r.a.Username,
+                    DisplayName = r.a.DisplayName,
+                    AvatarUrl = r.a.AvatarUrl,
+                    AccountType = r.a.AccountType,
+                    Status = r.a.Status,
+                    IsVerified = r.a.IsVerified,
+                    MembershipRole = r.MembershipRole,
+                    Permissions = _perms.ForRole(r.MembershipRole).ToList(),
+                    IsActive = r.a.Id == activeId,
+                    // Truthful per-account counts (B2B3).
+                    UnreadNotificationsCount = await _db.Notifications
+                        .CountAsync(n => n.RecipientAccountId == r.a.Id && !n.IsRead),
+                    UnreadMessagesCount = await UnreadMessagesForAccountAsync(r.a.Id)
+                });
+            }
 
             return Ok(new { items, total = items.Count });
         }
@@ -238,6 +244,23 @@ namespace Shoofha.WebApi.Controllers
             IsOwner = role == "owner",
             Permissions = _perms.ForRole(role).ToList()
         };
+
+        /// <summary>Total unread messages across the account's active conversations
+        /// (messages after the participant's last-read time, not sent by this account).</summary>
+        private async Task<int> UnreadMessagesForAccountAsync(string accountId)
+        {
+            var parts = await _db.ConversationParticipants.AsNoTracking()
+                .Where(p => p.AccountId == accountId && p.Status == "active").ToListAsync();
+            int total = 0;
+            foreach (var p in parts)
+            {
+                var q = _db.Messages.Where(m => m.ConversationId == p.ConversationId
+                    && m.SenderAccountId != accountId && m.Status != "deleted");
+                if (p.LastReadAt.HasValue) q = q.Where(m => m.CreatedAt > p.LastReadAt.Value);
+                total += await q.CountAsync();
+            }
+            return total;
+        }
 
         private string? CurrentUserId() => User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         private IActionResult Error(int status, string code, string message) =>

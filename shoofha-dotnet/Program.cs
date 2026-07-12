@@ -81,6 +81,7 @@ builder.Services.AddSingleton<IAccountPermissionResolver, AccountPermissionResol
 builder.Services.AddScoped<AccountContext>();
 builder.Services.AddScoped<IAccountContext>(sp => sp.GetRequiredService<AccountContext>());
 builder.Services.AddScoped<AccountContextResolver>();
+builder.Services.AddScoped<HubAccountValidator>();
 builder.Services.AddHttpClient();
 builder.Services.AddSignalR();
 
@@ -113,6 +114,19 @@ builder.Services.AddAuthentication(options =>
         ValidIssuer = builder.Configuration["JWT:Issuer"] ?? "Shoofha",
         ValidAudience = builder.Configuration["JWT:Audience"] ?? "ShoofhaUsers",
         IssuerSigningKey = new SymmetricSecurityKey(Encoding.ASCII.GetBytes(jwtSecretKey))
+    };
+    // WebSockets can't send an Authorization header — read the JWT from the
+    // access_token query string for SignalR hub connections.
+    options.Events = new JwtBearerEvents
+    {
+        OnMessageReceived = context =>
+        {
+            var accessToken = context.Request.Query["access_token"];
+            var path = context.HttpContext.Request.Path;
+            if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs"))
+                context.Token = accessToken;
+            return Task.CompletedTask;
+        }
     };
 });
 

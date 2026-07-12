@@ -18,28 +18,29 @@ namespace Shoofha.Infrastructure.Services
         {
             AccountView, MembersView, StoreView, ProductsView, ReelsView,
             OrdersView, MessagesView, AnalyticsView, VerificationView,
-            CartView, SavedView, OrdersViewOwn
+            CartView, SavedView, OrdersViewOwn, NotificationsView
         };
 
-        // Staff = operational, incl. buyer operational actions — but NOT spending money
+        // Staff = operational, incl. buyer + messaging operational actions — but NOT spending money
         // (checkout/purchases are owner/admin-only for shared business accounts).
         private static readonly string[] StaffSet = ReadOnly.Concat(new[]
         {
             ProductsCreate, ProductsEdit, ReelsCreate, OrdersManage, MessagesSend,
-            CartEdit, SavedManage, SocialFollow, ReviewsCreate, ReviewsEditOwn, ReviewsDeleteOwn
+            CartEdit, SavedManage, SocialFollow, ReviewsCreate, ReviewsEditOwn, ReviewsDeleteOwn,
+            MessagesDeleteOwn
         }).Distinct().ToArray();
 
         private static readonly string[] ManagerSet = StaffSet.Concat(new[]
         {
-            StoreEdit, ProductsDelete, ReelsEdit, ReelsDelete, VerificationSubmit
+            StoreEdit, ProductsDelete, ReelsEdit, ReelsDelete, VerificationSubmit, MessagesManage
         }).Distinct().ToArray();
 
-        // Admin: all operational incl. store.create, member admin AND spending
-        // (checkout/purchases). NOT store.delete / ownership transfer / account delete.
+        // Admin: all operational incl. store.create, member admin, spending, and message
+        // assignment/moderation. NOT store.delete / ownership transfer / account delete.
         private static readonly string[] AdminSet = ManagerSet.Concat(new[]
         {
             StoreCreate, AccountEdit, MembersInvite, MembersEdit, MembersRemove, CapabilitiesManage,
-            CheckoutCreate, PurchasesCreate
+            CheckoutCreate, PurchasesCreate, MessagesAssign, MessagesModerate
         }).Distinct().ToArray();
 
         // Owner = Admin set + destructive/ownership-only powers.

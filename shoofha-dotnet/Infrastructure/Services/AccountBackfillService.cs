@@ -49,6 +49,9 @@ namespace Shoofha.Infrastructure.Services
             if (await _db.StoreFollows.AnyAsync(sf => sf.FollowerAccountId == null)) return true;
             if (await _db.Orders.AnyAsync(o => o.BuyerAccountId == null)) return true;
             if (await _db.Reviews.AnyAsync(r => r.AuthorAccountId == null)) return true;
+            if (await _db.Notifications.AnyAsync(n => n.RecipientAccountId == null)) return true;
+            if (await _db.Messages.AnyAsync(m => m.SenderAccountId == null)) return true;
+            if (await _db.Conversations.AnyAsync(c => !_db.ConversationParticipants.Any(p => p.ConversationId == c.Id))) return true;
             return false;
         }
 
@@ -66,7 +69,92 @@ namespace Shoofha.Infrastructure.Services
                 personalCreated, businessCreated);
 
             await BackfillBuyerScopesAsync();
+            await BackfillMessagingScopesAsync();
             return (personalCreated, businessCreated);
+        }
+
+        /// <summary>
+        /// Idempotently maps legacy conversations/messages/notifications to accounts.
+        /// Conversation → buyer participant (customer User's personal account) + seller
+        /// participant (Store.AccountId). Message.SenderAccountId → sender's personal account
+        /// (buyer) or the store account (seller). Notification.RecipientAccountId → recipient
+        /// User's personal account. Ambiguous rows are counted and LEFT for manual review
+        /// (never guessed or deleted).
+        /// </summary>
+        private async Task BackfillMessagingScopesAsync()
+        {
+            var personalByUser = await (
+                from m in _db.AccountMembers
+                join a in _db.Accounts on m.AccountId equals a.Id
+                where m.MembershipRole == "owner" && a.AccountType == "personal" && m.Status == "active"
+                select new { m.UserId, a.Id }).ToDictionaryAsync(x => x.UserId, x => x.Id);
+            string? PersonalOf(string uid) => personalByUser.TryGetValue(uid, out var id) ? id : null;
+
+            var storeAccountById = await _db.Stores.Where(s => s.AccountId != null)
+                .ToDictionaryAsync(s => s.Id, s => s.AccountId!);
+            var storeOwnerById = await _db.Stores.ToDictionaryAsync(s => s.Id, s => s.OwnerId);
+
+            int participants = 0, messages = 0, notifications = 0, ambiguous = 0;
+
+            // Conversations → participants.
+            var convs = await _db.Conversations
+                .Where(c => !_db.ConversationParticipants.Any(p => p.ConversationId == c.Id)).ToListAsync();
+            foreach (var c in convs)
+            {
+                c.ConversationType = string.IsNullOrEmpty(c.ConversationType) ? "buyer_store" : c.ConversationType;
+                var buyerAcc = PersonalOf(c.UserId);
+                storeAccountById.TryGetValue(c.StoreId, out var sellerAcc);
+                if (buyerAcc != null)
+                {
+                    _db.ConversationParticipants.Add(new ConversationParticipant { ConversationId = c.Id, AccountId = buyerAcc, ParticipantRole = "buyer" });
+                    participants++;
+                }
+                else ambiguous++;
+                if (sellerAcc != null)
+                {
+                    _db.ConversationParticipants.Add(new ConversationParticipant { ConversationId = c.Id, AccountId = sellerAcc, ParticipantRole = "seller" });
+                    participants++;
+                }
+                else ambiguous++;
+            }
+
+            // Messages → SenderAccountId.
+            var msgs = await _db.Messages.Include(m => m.Conversation).Where(m => m.SenderAccountId == null).ToListAsync();
+            foreach (var m in msgs)
+            {
+                var conv = m.Conversation;
+                if (conv == null) { ambiguous++; continue; }
+
+                if (m.SenderId == conv.UserId)
+                {
+                    // Buyer-side message → buyer's personal account.
+                    m.SenderAccountId = PersonalOf(m.SenderId);
+                }
+                else if (storeOwnerById.TryGetValue(conv.StoreId, out var ownerId) && m.SenderId == ownerId
+                         && storeAccountById.TryGetValue(conv.StoreId, out var storeAcc))
+                {
+                    // Store-side message → the store's business account.
+                    m.SenderAccountId = storeAcc;
+                }
+
+                if (m.SenderAccountId != null) messages++; else ambiguous++;
+            }
+
+            // Notifications → RecipientAccountId (default: recipient's personal account).
+            var notifs = await _db.Notifications.Where(n => n.RecipientAccountId == null).ToListAsync();
+            foreach (var n in notifs)
+            {
+                var acc = PersonalOf(n.UserId);
+                if (acc != null) { n.RecipientAccountId = acc; notifications++; }
+                else ambiguous++;
+            }
+
+            if (participants + messages + notifications > 0)
+                await _db.SaveChangesAsync();
+            if (participants + messages + notifications + ambiguous > 0)
+                _logger.LogInformation(
+                    "Messaging backfill: {P} participants, {M} messages, {N} notifications linked; {A} ambiguous rows left for review.",
+                    participants, messages, notifications, ambiguous);
         }
 
         /// <summary>

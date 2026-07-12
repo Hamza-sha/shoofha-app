@@ -114,3 +114,25 @@ Sprint 1 commit hash: `2c331b5`.
   spend policy: checkout/purchases owner/admin only; viewer read-only. verification.view split from submit.
 - Verified live: P1/P2/B isolation (cart/follow/save/order), snapshots, cart-clear, 403 cross-account,
   public reads 200, restart persistence. DB invariants 0 missing/dup/orphan. Tests 69/69.
+
+## B2B2 hardening (Part A) — commit c9719f1
+Order snapshots (BuyerPhone/Currency/Subtotal/Discount/Tax/DeliveryFee/ProductImageUrl/LineTotal) +
+buyer vs merchant DTOs; CheckoutSession (server-authoritative totals, cart fingerprint, idempotent
+completion, cross-account denial); AccountSavedContent DB CHECK; idempotent follow PUT/DELETE (POST
+toggle deprecated); configurable review settle window (Reviews:MinHoursAfterDelivery).
+
+## Checkpoint B2B3 — messaging, notifications, SignalR account isolation
+- Messaging: ConversationParticipant (account-scoped); Conversation/Message gain type/status/
+  SenderAccountId. MessagesController [RequireAccountContext] — participation-based access, server-set
+  SenderAccountId, safe Account sender DTO, one persistent buyer_store conversation per (buyer,store),
+  per-account read state + unread. Permissions messages.view/send/manage/assign/delete_own/moderate.
+- Notifications: RecipientAccountId + metadata; NotificationsController (list/unread-count/read/read-all)
+  account-scoped; message → notification for the other account (no message text); GET /accounts truthful
+  per-account unread_messages/notifications counts.
+- SignalR: JWT-over-WebSocket; ChatHub binds one validated active account per connection, joins only
+  authorized account/conversation groups, live membership re-validation per method (HubAccountValidator).
+- Backfill (idempotent): legacy conversations/messages/notifications → accounts; ambiguous rows reported,
+  not guessed. Migration AddMessagingAccountScoping (18 cols + table + 5 indexes, 0 drops). Clone-tested.
+- Verified live: full P1/P2/B/Q isolation, notification-to-store-only, independent read state, truthful
+  counts, restart persistence, SignalR negotiate auth. DB invariants 0 orphan/dup/missing. Tests 83/83.
+  Not scripted: live WebSocket event fan-out (unit-tested validator + verified auth wiring instead).

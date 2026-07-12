@@ -33,6 +33,11 @@ namespace Shoofha.Application.Interfaces
         public const string OrdersViewOwn = "orders.view_own";  // buyer's own order history
         public const string MessagesView = "messages.view";
         public const string MessagesSend = "messages.send";
+        public const string MessagesManage = "messages.manage";
+        public const string MessagesAssign = "messages.assign";
+        public const string MessagesDeleteOwn = "messages.delete_own";
+        public const string MessagesModerate = "messages.moderate";
+        public const string NotificationsView = "notifications.view";
         public const string AnalyticsView = "analytics.view";
         public const string VerificationView = "verification.view";
         public const string VerificationSubmit = "verification.submit";

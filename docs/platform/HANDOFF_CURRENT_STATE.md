@@ -1,10 +1,47 @@
-# HANDOFF — Current State (Checkpoint B2B2 complete)
+# HANDOFF — Current State (Checkpoint B2B3 complete)
 
-_Last updated: 2026-07-12. Keep this file current after every milestone._
+_Last updated: 2026-07-13. Keep this file current after every milestone._
 
 ## Branch & commits
 - Branch: `claude/dotnet-production-migration`
-- **Checkpoint B2B2 commit: `8d27210`** — current HEAD / latest safe checkpoint (build-green, DB migrated, tests 69/69). (Hash recorded in a tiny follow-up commit.)
+- **Checkpoint B2B3 commit: appended by the commit landing this update (see git log) — current HEAD / latest safe checkpoint (build-green, DB migrated, tests 83/83).**
+- B2B2 hardening (Part A): `c9719f1`
+- Checkpoint B2B2 (buyer commerce): `8d27210` (+ `92a3e53` handoff)
+
+## Checkpoint B2B3 — messaging, notifications, SignalR account isolation (DONE)
+- **Hardening (Part A, committed `c9719f1`):** order snapshots + buyer/merchant DTOs; CheckoutSession
+  (server-authoritative totals, cart fingerprint, idempotent completion); SavedContent DB CHECK;
+  idempotent follow PUT/DELETE; configurable review settle window; account-error-semantics tests.
+- **Messaging:** new `ConversationParticipant` (account-scoped) + `Conversation`/`Message` gain
+  ConversationType/Status/SenderAccountId/etc. MessagesController `[RequireAccountContext]`:
+  conversations/messages resolve by active-account participation; SenderAccountId server-set; safe
+  public Account sender DTO (no User email/phone); one persistent buyer_store conversation per
+  (buyer account, store); per-account read state + unread counts. buyer_store participants = buyer
+  account + Store.AccountId.
+- **Notifications:** `Notification.RecipientAccountId` (+ Type/EntityType/DeepLinkRoute/Priority/ReadAt).
+  NotificationsController (list, unread-count, {id}/read, read-all) account-scoped; message sends
+  create a notification for the OTHER participant account with NO message text. `GET /accounts` now
+  returns **truthful** per-account unread_messages_count + unread_notifications_count.
+- **SignalR (Part D):** JWT-over-WebSocket (access_token query for /hubs/*); `ChatHub` binds one
+  validated active account per connection (account_id query), joins only `account:{id}` +
+  authorized `conversation:{id}` groups, re-validates membership live on every method
+  (`HubAccountValidator`) so revocation/suspension blocks the next hub call. Canonical `RealtimeEvents`.
+- **Backfill (Part E):** idempotent — legacy conversations→participants (buyer personal + store
+  account), messages→SenderAccountId (buyer/seller), notifications→recipient personal account;
+  ambiguous rows counted and LEFT for manual review (never guessed/deleted). Real DB had 0 legacy
+  messaging rows → no-op; logic unit-tested.
+- **Migration `AddMessagingAccountScoping`**: 18 columns + ConversationParticipants table + 5 indexes,
+  0 drops. Clone-tested before real DB.
+- **Verified live (Docker):** P1 conversation invisible to P2 and to second user Q; business B sees
+  the store side; store owner's PERSONAL account does NOT see the B inbox; foreign conversation read
+  403; message notification to the store account only (no message text); P2 unread=0; independent
+  read state (P1 read doesn't clear B side); truthful `GET /accounts` counts (B: 1 msg + 1 notif;
+  personals: 0); restart persists conversations/messages/read-state/notifications; SignalR negotiate
+  401 without token / 200 with token; public reads + cart isolation intact. DB invariants: 0
+  orphan/dup/missing. Tests 83/83.
+- **NOT runtime-scripted:** full SignalR WebSocket message/group delivery (needs a WS client) — the
+  hub's account-validation + participation logic is unit-tested (`HubAccountValidator`) and the
+  negotiate/auth wiring is runtime-verified; live event fan-out is code-complete, not driven end-to-end.
 - Safety tag: `safe/b1-checkpoint` → `b3c164a`.
 - Checkpoint B2B1 (account-scoped store/product authz): `473995e` (+ `b0a55db` handoff)
 - Checkpoint B2A (signup-account + IAccountContext + AccountsController): `ea0d4fd`
@@ -190,7 +227,9 @@ Multi-account + capability-based commerce. See sibling docs:
   unique→non-unique. Applied to real DB. Reversible (Down re-adds unique — caveat if a user gains 2 stores).
 - `20260711215740_AddBuyerAccountScoping` — CartItem/Order/Review/StoreFollow AccountId columns +
   order snapshots + AccountSavedProducts/Contents tables; unique indexes User→Account. Applied to real DB.
-- Deferred: buyer AccountId FKs + non-nullable tightening; `User.LastActiveAccountId` FK (SetNull).
+- `20260712083857_AddCheckoutAndOrderSnapshots` — order/orderitem snapshots + CheckoutSessions + SavedContent CHECK.
+- `20260712214918_AddMessagingAccountScoping` — ConversationParticipants + messaging/notification account columns.
+- Deferred: buyer/messaging AccountId FKs + non-nullable tightening; `User.LastActiveAccountId` FK (SetNull).
 
 ## Commands to reproduce current state
 ```

@@ -4,139 +4,122 @@ using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
-using Microsoft.EntityFrameworkCore;
 using Shoofha.Domain.Entities;
 using Shoofha.Infrastructure.Data;
 using Shoofha.Application.Interfaces;
+using Shoofha.Infrastructure.Services;
 
 namespace Shoofha.WebApi.Hubs
 {
+    /// <summary>
+    /// Account-scoped realtime chat. The connection authenticates the User (JWT via
+    /// access_token query param) AND binds to a single active Account (account_id query param),
+    /// validated live on connect. The connection's account is immutable — switching accounts
+    /// means reconnecting. Membership is re-validated on every sensitive method so
+    /// revocation/suspension blocks the next action.
+    /// </summary>
     [Authorize]
     public class ChatHub : Hub
     {
+        private const string AccountKey = "AccountId";
+
         private readonly ApplicationDbContext _db;
         private readonly IPresenceService _presence;
+        private readonly HubAccountValidator _validator;
 
-        public ChatHub(ApplicationDbContext db, IPresenceService presence)
+        public ChatHub(ApplicationDbContext db, IPresenceService presence, HubAccountValidator validator)
         {
             _db = db;
             _presence = presence;
+            _validator = validator;
         }
+
+        private string? UserId => Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
 
         public override async Task OnConnectedAsync()
         {
-            var userId = Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            if (!string.IsNullOrEmpty(userId))
+            var accountId = Context.GetHttpContext()?.Request.Query["account_id"].ToString();
+            var ctx = await _validator.ValidateAsync(UserId, accountId);
+            if (ctx == null)
             {
-                await _presence.SetUserOnlineAsync(userId);
+                // Not an active member of a valid active account → refuse the connection.
+                Context.Abort();
+                return;
             }
+
+            Context.Items[AccountKey] = ctx.AccountId;
+
+            // Join ONLY server-authorized groups: the account group + the account's
+            // active conversation groups. Never a group by raw client request.
+            await Groups.AddToGroupAsync(Context.ConnectionId, $"account:{ctx.AccountId}");
+            foreach (var convId in await _validator.ActiveConversationIdsAsync(ctx.AccountId))
+                await Groups.AddToGroupAsync(Context.ConnectionId, $"conversation:{convId}");
+
+            if (!string.IsNullOrEmpty(UserId)) await _presence.SetUserOnlineAsync(UserId);
             await base.OnConnectedAsync();
         }
 
         public override async Task OnDisconnectedAsync(Exception? exception)
         {
-            var userId = Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            if (!string.IsNullOrEmpty(userId))
-            {
-                await _presence.SetUserOfflineAsync(userId);
-            }
+            if (!string.IsNullOrEmpty(UserId)) await _presence.SetUserOfflineAsync(UserId);
             await base.OnDisconnectedAsync(exception);
         }
 
+        /// <summary>Send a message in a conversation the connection's account participates in.
+        /// Re-validates membership + participation live (immediate revocation).</summary>
         public async Task SendMessage(string conversationId, string text)
         {
-            var senderId = Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            if (string.IsNullOrEmpty(senderId)) return;
+            var accountId = Context.Items[AccountKey] as string;
+            var ctx = await _validator.ValidateAsync(UserId, accountId); // live re-check
+            if (ctx == null) throw new HubException("ACCOUNT_ACCESS_DENIED");
+            if (string.IsNullOrWhiteSpace(text)) return;
+            if (!await _validator.IsParticipantAsync(ctx.AccountId, conversationId))
+                throw new HubException("ACCOUNT_ACCESS_DENIED");
 
-            var conversation = await _db.Conversations.FindAsync(conversationId);
-            if (conversation == null) return;
-
-            // Determine recipient (either the store owner or the customer)
-            string recipientId;
-            if (senderId == conversation.UserId)
-            {
-                // Customer is sender, merchant is recipient
-                var store = await _db.Stores.FindAsync(conversation.StoreId);
-                recipientId = store?.OwnerId ?? "";
-            }
-            else
-            {
-                // Merchant is sender, customer is recipient
-                recipientId = conversation.UserId;
-            }
-
-            var message = new Message
+            var msg = new Message
             {
                 ConversationId = conversationId,
-                SenderId = senderId,
-                Text = text,
-                IsRead = false
+                SenderAccountId = ctx.AccountId, // server-set
+                SenderId = UserId!,              // audit
+                Text = text.Trim(),
+                Status = "sent"
             };
-
-            conversation.LastMessage = text;
-            conversation.UpdatedAt = DateTime.UtcNow;
-
-            _db.Messages.Add(message);
+            _db.Messages.Add(msg);
+            var conv = await _db.Conversations.FindAsync(conversationId);
+            if (conv != null) { conv.LastMessage = msg.Text; conv.LastMessageAt = msg.CreatedAt; conv.UpdatedAt = msg.CreatedAt; }
             await _db.SaveChangesAsync();
 
-            // Broadcast to the sender and recipient connections
-            await Clients.User(senderId).SendAsync("ReceiveMessage", message);
-            if (!string.IsNullOrEmpty(recipientId))
+            // Broadcast a SAFE DTO to the conversation group only.
+            await Clients.Group($"conversation:{conversationId}").SendAsync(RealtimeEvents.MessageCreated, new
             {
-                await Clients.User(recipientId).SendAsync("ReceiveMessage", message);
-            }
+                id = msg.Id,
+                conversation_id = conversationId,
+                sender_account_id = ctx.AccountId,
+                message_type = msg.MessageType,
+                text = msg.Text,
+                created_at = msg.CreatedAt
+            });
         }
 
-        public async Task SendTypingStatus(string conversationId, bool isTyping)
+        /// <summary>Explicitly (re-)join a conversation group — only if authorized.</summary>
+        public async Task JoinConversation(string conversationId)
         {
-            var senderId = Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            if (string.IsNullOrEmpty(senderId)) return;
-
-            var conversation = await _db.Conversations.FindAsync(conversationId);
-            if (conversation == null) return;
-
-            string recipientId = (senderId == conversation.UserId) 
-                ? (await _db.Stores.FindAsync(conversation.StoreId))?.OwnerId ?? ""
-                : conversation.UserId;
-
-            if (!string.IsNullOrEmpty(recipientId))
-            {
-                await Clients.User(recipientId).SendAsync("UserTyping", new { conversationId, isTyping });
-            }
+            var accountId = Context.Items[AccountKey] as string;
+            var ctx = await _validator.ValidateAsync(UserId, accountId);
+            if (ctx == null) throw new HubException("ACCOUNT_ACCESS_DENIED");
+            if (!await _validator.IsParticipantAsync(ctx.AccountId, conversationId))
+                throw new HubException("ACCOUNT_ACCESS_DENIED");
+            await Groups.AddToGroupAsync(Context.ConnectionId, $"conversation:{conversationId}");
         }
 
-        public async Task MarkAsRead(string conversationId)
+        public async Task SendTyping(string conversationId, bool isTyping)
         {
-            var userId = Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            if (string.IsNullOrEmpty(userId)) return;
-
-            var conversation = await _db.Conversations.FindAsync(conversationId);
-            if (conversation == null) return;
-
-            // Mark all messages sent by the other user as read
-            var unreadMessages = await _db.Messages
-                .Where(m => m.ConversationId == conversationId && m.SenderId != userId && !m.IsRead)
-                .ToListAsync();
-
-            foreach (var msg in unreadMessages)
-            {
-                msg.IsRead = true;
-            }
-
-            if (unreadMessages.Count > 0)
-            {
-                await _db.SaveChangesAsync();
-            }
-
-            // Notify the other participant that messages are read
-            string otherUserId = (userId == conversation.UserId) 
-                ? (await _db.Stores.FindAsync(conversation.StoreId))?.OwnerId ?? ""
-                : conversation.UserId;
-
-            if (!string.IsNullOrEmpty(otherUserId))
-            {
-                await Clients.User(otherUserId).SendAsync("MessagesRead", new { conversationId });
-            }
+            var accountId = Context.Items[AccountKey] as string;
+            var ctx = await _validator.ValidateAsync(UserId, accountId);
+            if (ctx == null) return;
+            if (!await _validator.IsParticipantAsync(ctx.AccountId, conversationId)) return;
+            await Clients.OthersInGroup($"conversation:{conversationId}")
+                .SendAsync("UserTyping", new { conversation_id = conversationId, account_id = ctx.AccountId, is_typing = isTyping });
         }
     }
 }

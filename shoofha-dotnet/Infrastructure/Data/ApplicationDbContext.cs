@@ -23,6 +23,7 @@ namespace Shoofha.Infrastructure.Data
         public DbSet<Reel> Reels { get; set; } = null!;
         public DbSet<ReelLike> ReelLikes { get; set; } = null!;
         public DbSet<Conversation> Conversations { get; set; } = null!;
+        public DbSet<ConversationParticipant> ConversationParticipants { get; set; } = null!;
         public DbSet<Message> Messages { get; set; } = null!;
         public DbSet<Category> Categories { get; set; } = null!;
         public DbSet<Review> Reviews { get; set; } = null!;
@@ -232,11 +233,29 @@ namespace Shoofha.Infrastructure.Data
             {
                 entity.HasIndex(m => m.ConversationId);
                 entity.HasIndex(m => new { m.ConversationId, m.CreatedAt });
-                
+                entity.HasIndex(m => m.SenderAccountId);
+
                 entity.HasOne(m => m.Conversation)
                     .WithMany(c => c.Messages)
                     .HasForeignKey(m => m.ConversationId)
                     .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<ConversationParticipant>(entity =>
+            {
+                entity.HasIndex(cp => new { cp.ConversationId, cp.AccountId }).IsUnique();
+                entity.HasIndex(cp => new { cp.AccountId, cp.Status }); // "my inbox"
+
+                entity.HasOne(cp => cp.Conversation)
+                    .WithMany(c => c.Participants)
+                    .HasForeignKey(cp => cp.ConversationId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<Notification>(entity =>
+            {
+                entity.HasIndex(n => new { n.RecipientAccountId, n.IsRead });
+                entity.HasIndex(n => new { n.RecipientAccountId, n.CreatedAt });
             });
 
             // Review Configurations
