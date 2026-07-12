@@ -60,6 +60,11 @@ namespace Shoofha.WebApi.Controllers
                 UserId = o.UserId,
                 StoreId = o.StoreId,
                 StoreName = o.StoreName ?? o.Store.Name,
+                Currency = o.Currency,
+                Subtotal = o.Subtotal,
+                Discount = o.Discount,
+                Tax = o.Tax,
+                DeliveryFee = o.DeliveryFee,
                 Total = o.Total,
                 Status = o.Status,
                 DeliveryAddress = o.DeliveryAddress,
@@ -72,8 +77,10 @@ namespace Shoofha.WebApi.Controllers
                     Id = oi.Id,
                     ProductId = oi.ProductId,
                     ProductName = oi.ProductName ?? oi.Product.Name,
+                    ProductImageUrl = oi.ProductImageUrl ?? oi.Product.ImageUrl,
                     Price = oi.Price,
                     Quantity = oi.Quantity,
+                    LineTotal = oi.LineTotal,
                     SelectedSize = oi.SelectedSize,
                     SelectedColor = oi.SelectedColor
                 }).ToList()
@@ -112,6 +119,11 @@ namespace Shoofha.WebApi.Controllers
                 UserId = order.UserId,
                 StoreId = order.StoreId,
                 StoreName = order.StoreName ?? order.Store.Name,
+                Currency = order.Currency,
+                Subtotal = order.Subtotal,
+                Discount = order.Discount,
+                Tax = order.Tax,
+                DeliveryFee = order.DeliveryFee,
                 Total = order.Total,
                 Status = order.Status,
                 DeliveryAddress = order.DeliveryAddress,
@@ -124,8 +136,10 @@ namespace Shoofha.WebApi.Controllers
                     Id = oi.Id,
                     ProductId = oi.ProductId,
                     ProductName = oi.ProductName ?? oi.Product.Name,
+                    ProductImageUrl = oi.ProductImageUrl ?? oi.Product.ImageUrl,
                     Price = oi.Price,
                     Quantity = oi.Quantity,
+                    LineTotal = oi.LineTotal,
                     SelectedSize = oi.SelectedSize,
                     SelectedColor = oi.SelectedColor
                 }).ToList()
@@ -145,20 +159,23 @@ namespace Shoofha.WebApi.Controllers
             var store = await _db.Stores.FindAsync(req.StoreId);
             if (store == null) return Error(404, "STORE_NOT_FOUND", "المتجر غير موجود");
 
-            var buyerName = (await _db.Accounts.AsNoTracking()
-                .FirstOrDefaultAsync(a => a.Id == _ctx.AccountId))?.DisplayName;
+            var buyerAccount = await _db.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == _ctx.AccountId);
+            var buyerUser = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == _ctx.UserId);
+            var deliveryFee = _config.GetValue<double?>("Checkout:DeliveryFeePerStore") ?? 1.5;
 
             using var transaction = await _db.Database.BeginTransactionAsync();
             try
             {
-                double total = 0.0;
+                double subtotal = 0.0;
                 var order = new Order
                 {
                     UserId = _ctx.UserId,            // compat/audit
                     BuyerAccountId = _ctx.AccountId,  // authoritative buyer identity
-                    BuyerDisplayName = buyerName,     // immutable snapshot
+                    BuyerDisplayName = buyerAccount?.DisplayName, // immutable snapshot
+                    BuyerPhone = buyerUser?.Phone,               // immutable snapshot
                     StoreId = req.StoreId,
                     StoreName = store.Name,           // immutable snapshot
+                    Currency = "JOD",
                     DeliveryAddress = req.DeliveryAddress,
                     Notes = req.Notes,
                     PaymentMethod = req.PaymentMethod,
@@ -180,22 +197,27 @@ namespace Shoofha.WebApi.Controllers
 
                     product.Stock -= reqItem.Quantity; // atomic inside transaction
                     var price = product.DiscountPrice ?? product.Price;
-                    total += price * reqItem.Quantity;
+                    var lineTotal = price * reqItem.Quantity;
+                    subtotal += lineTotal;
 
                     orderItems.Add(new OrderItem
                     {
                         OrderId = order.Id,
                         ProductId = reqItem.ProductId,
-                        ProductName = product.Name, // immutable snapshot
+                        ProductName = product.Name,          // immutable snapshot
+                        ProductImageUrl = product.ImageUrl,  // immutable snapshot
                         Quantity = reqItem.Quantity,
                         Price = price,
+                        LineTotal = Math.Round(lineTotal, 2),
                         SelectedSize = reqItem.SelectedSize,
                         SelectedColor = reqItem.SelectedColor
                     });
                 }
 
                 _db.OrderItems.AddRange(orderItems);
-                order.Total = Math.Round(total, 2);
+                order.Subtotal = Math.Round(subtotal, 2);
+                order.DeliveryFee = deliveryFee;           // server-authoritative, never from client
+                order.Total = Math.Round(subtotal + deliveryFee, 2);
 
                 // Clear the ACTIVE ACCOUNT's cart for the ordered products.
                 var orderedProductIds = req.Items.Select(i => i.ProductId).ToList();
@@ -239,6 +261,11 @@ namespace Shoofha.WebApi.Controllers
                     UserId = order.UserId,
                     StoreId = order.StoreId,
                     StoreName = order.StoreName ?? "متجر شوفها",
+                    Currency = order.Currency,
+                    Subtotal = order.Subtotal,
+                    Discount = order.Discount,
+                    Tax = order.Tax,
+                    DeliveryFee = order.DeliveryFee,
                     Total = order.Total,
                     Status = order.Status,
                     DeliveryAddress = order.DeliveryAddress,
@@ -251,8 +278,11 @@ namespace Shoofha.WebApi.Controllers
                     {
                         Id = oi.Id,
                         ProductId = oi.ProductId,
+                        ProductName = oi.ProductName,
+                        ProductImageUrl = oi.ProductImageUrl,
                         Price = oi.Price,
                         Quantity = oi.Quantity,
+                        LineTotal = oi.LineTotal,
                         SelectedSize = oi.SelectedSize,
                         SelectedColor = oi.SelectedColor
                     }).ToList()

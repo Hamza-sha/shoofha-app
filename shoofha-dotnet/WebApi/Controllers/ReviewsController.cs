@@ -19,12 +19,15 @@ namespace Shoofha.WebApi.Controllers
         private readonly ApplicationDbContext _db;
         private readonly IRedisCacheService _cache;
         private readonly IAccountContext _ctx;
+        private readonly Microsoft.Extensions.Configuration.IConfiguration _config;
 
-        public ReviewsController(ApplicationDbContext db, IRedisCacheService cache, IAccountContext ctx)
+        public ReviewsController(ApplicationDbContext db, IRedisCacheService cache, IAccountContext ctx,
+            Microsoft.Extensions.Configuration.IConfiguration config)
         {
             _db = db;
             _cache = cache;
             _ctx = ctx;
+            _config = config;
         }
 
         /// <summary>Public review listing with safe Account author identity.</summary>
@@ -69,8 +72,11 @@ namespace Shoofha.WebApi.Controllers
                 return Error(403, "ACCOUNT_ACCESS_DENIED", "لا يمكنك تقييم طلب لا يخص حسابك");
             if (order.Status.ToLower() != "delivered")
                 return Error(400, "ORDER_NOT_DELIVERED", "لا يمكن تقييم الطلب قبل التوصيل الفعلي");
-            if (DateTime.UtcNow - order.CreatedAt < TimeSpan.FromHours(1))
-                return Error(400, "REVIEW_TOO_EARLY", "لا يمكن تقييم الطلب قبل مرور ساعة على الأقل من استلامه");
+            // Configurable settle window after delivery (default 1h) — reduces impulsive/abusive
+            // reviews before the buyer has actually used the product. See docs (A6).
+            var minHours = _config.GetValue<double?>("Reviews:MinHoursAfterDelivery") ?? 1.0;
+            if (minHours > 0 && DateTime.UtcNow - order.CreatedAt < TimeSpan.FromHours(minHours))
+                return Error(400, "REVIEW_TOO_EARLY", $"لا يمكن تقييم الطلب قبل مرور {minHours} ساعة على استلامه");
 
             var rateKey = $"reviews_today:{_ctx.AccountId}";
             var reviewsToday = await _cache.GetAsync<int?>(rateKey) ?? 0;

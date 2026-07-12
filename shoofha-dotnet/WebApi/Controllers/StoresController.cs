@@ -356,8 +356,30 @@ namespace Shoofha.WebApi.Controllers
             return Ok(MapStore(store, followers, products, 0.0));
         }
 
-        // Follow is a per-ACCOUNT social relationship. POST toggles (kept for the current
-        // Flutter client); DELETE explicitly unfollows. Both scoped to the active account.
+        // Idempotent follow: PUT = followed after, DELETE = unfollowed after. Repeated calls stable.
+        [Authorize]
+        [RequireAccountContext]
+        [HttpPut("{id}/follow")]
+        public async Task<IActionResult> PutFollow(string id)
+        {
+            if (!_ctx.HasPermission(Permissions.SocialFollow))
+                return Error(403, "ACCOUNT_PERMISSION_DENIED", "لا تملك الصلاحية المطلوبة");
+
+            var store = await _db.Stores.FindAsync(id);
+            if (store == null) return NotFoundStore();
+
+            var existing = await _db.StoreFollows
+                .FirstOrDefaultAsync(sf => sf.FollowerAccountId == _ctx.AccountId && sf.StoreId == id);
+            if (existing == null)
+            {
+                _db.StoreFollows.Add(new StoreFollow { FollowerAccountId = _ctx.AccountId, UserId = _ctx.UserId, StoreId = id });
+                await _db.SaveChangesAsync();
+            }
+            return Ok(new { status = "success", followed = true });
+        }
+
+        // DEPRECATED toggle — kept for the current Flutter client only. New code must use
+        // PUT/DELETE /stores/{id}/follow. Removal planned once Flutter migrates.
         [Authorize]
         [RequireAccountContext]
         [HttpPost("{id}/follow")]

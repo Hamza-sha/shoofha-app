@@ -80,3 +80,16 @@ All real-time and side-channel surfaces must respect the same validated account 
   accounts. Order history is immutable via snapshots; account deletion never cascades orders.
 - New buyer error codes: BUSINESS_ACCOUNT_REQUIRED (reused), INSUFFICIENT_STOCK, REVIEW_* , ORDER_*,
   CART_ITEM_NOT_FOUND, CONTENT_TYPE_INVALID.
+
+## B2B2 hardening (Part A, before B2B3)
+- A1 Order snapshots: BuyerPhone, Currency, Subtotal/Discount/Tax/DeliveryFee, OrderItem.ProductImageUrl/LineTotal
+  snapshotted at purchase; never recomputed. Separate buyer DTO (full breakdown) vs merchant DTO
+  (fulfilment fields only — no buyer account linkage).
+- A2 CheckoutSession: server-authoritative totals + cart fingerprint; completion re-validates account
+  ownership, fingerprint, stock, prices, store; idempotency key → one order set; expired/completed cannot re-complete.
+- A3 AccountSavedContent.ContentType guarded by DB CHECK ('reel','store') — new types via a new migration editing the constraint.
+- A4 Follow: idempotent PUT (followed) / DELETE (unfollowed); POST toggle DEPRECATED (Flutter-compat, removal planned).
+- A5 Account error semantics: nonexistent account 404 ACCOUNT_NOT_FOUND; member-less 403 ACCOUNT_ACCESS_DENIED;
+  inactive 403 ACCOUNT_MEMBERSHIP_INACTIVE — consistent, verified.
+- A6 Review eligibility: order must belong to AuthorAccountId + be delivered + settle window
+  `Reviews:MinHoursAfterDelivery` (default 1h, configurable, 0 disables) + one review per account per product.

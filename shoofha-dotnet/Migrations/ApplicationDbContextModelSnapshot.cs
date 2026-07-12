@@ -141,7 +141,10 @@ namespace Shoofha.WebApi.Migrations
                     b.HasIndex("AccountId", "ContentType", "ContentId")
                         .IsUnique();
 
-                    b.ToTable("AccountSavedContents");
+                    b.ToTable("AccountSavedContents", t =>
+                        {
+                            t.HasCheckConstraint("CK_SavedContent_Type", "\"ContentType\" IN ('reel','store')");
+                        });
                 });
 
             modelBuilder.Entity("Shoofha.Domain.Entities.AccountSavedProduct", b =>
@@ -429,6 +432,64 @@ namespace Shoofha.WebApi.Migrations
                     b.ToTable("Categories");
                 });
 
+            modelBuilder.Entity("Shoofha.Domain.Entities.CheckoutSession", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AccountId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("CartFingerprint")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("CompletedOrderIds")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<double>("DeliveryFee")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("Discount")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("IdempotencyKey")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<double>("Subtotal")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("Tax")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("Total")
+                        .HasColumnType("double precision");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
+
+                    b.HasIndex("AccountId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.ToTable("CheckoutSessions");
+                });
+
             modelBuilder.Entity("Shoofha.Domain.Entities.Conversation", b =>
                 {
                     b.Property<string>("Id")
@@ -629,11 +690,24 @@ namespace Shoofha.WebApi.Migrations
                     b.Property<string>("BuyerDisplayName")
                         .HasColumnType("text");
 
+                    b.Property<string>("BuyerPhone")
+                        .HasColumnType("text");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("DeliveryAddress")
                         .HasColumnType("text");
+
+                    b.Property<double>("DeliveryFee")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("Discount")
+                        .HasColumnType("double precision");
 
                     b.Property<bool>("IsPaid")
                         .HasColumnType("boolean");
@@ -657,6 +731,12 @@ namespace Shoofha.WebApi.Migrations
 
                     b.Property<string>("StripePaymentIntentId")
                         .HasColumnType("text");
+
+                    b.Property<double>("Subtotal")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("Tax")
+                        .HasColumnType("double precision");
 
                     b.Property<double>("Total")
                         .HasColumnType("double precision");
@@ -686,6 +766,9 @@ namespace Shoofha.WebApi.Migrations
                     b.Property<string>("Id")
                         .HasColumnType("text");
 
+                    b.Property<double>("LineTotal")
+                        .HasColumnType("double precision");
+
                     b.Property<string>("OrderId")
                         .IsRequired()
                         .HasColumnType("text");
@@ -695,6 +778,9 @@ namespace Shoofha.WebApi.Migrations
 
                     b.Property<string>("ProductId")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProductImageUrl")
                         .HasColumnType("text");
 
                     b.Property<string>("ProductName")

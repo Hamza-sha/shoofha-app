@@ -37,6 +37,7 @@ namespace Shoofha.Infrastructure.Data
         public DbSet<UserStyleDna> UserStyleDnas { get; set; } = null!;
         public DbSet<AccountSavedProduct> AccountSavedProducts { get; set; } = null!;
         public DbSet<AccountSavedContent> AccountSavedContents { get; set; } = null!;
+        public DbSet<CheckoutSession> CheckoutSessions { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -164,6 +165,16 @@ namespace Shoofha.Infrastructure.Data
             {
                 entity.HasIndex(sc => new { sc.AccountId, sc.ContentType, sc.ContentId }).IsUnique();
                 entity.HasIndex(sc => sc.AccountId);
+                // A3: DB-level whitelist of content types (defence beyond controller validation).
+                // New types are added by editing this constraint in a new migration.
+                entity.ToTable(t => t.HasCheckConstraint("CK_SavedContent_Type", "\"ContentType\" IN ('reel','store')"));
+            });
+
+            modelBuilder.Entity<CheckoutSession>(entity =>
+            {
+                entity.HasIndex(cs => cs.AccountId);
+                // Idempotency key unique per account (dedupes double-completion).
+                entity.HasIndex(cs => new { cs.AccountId, cs.IdempotencyKey }).IsUnique();
             });
 
             // Order Configurations
