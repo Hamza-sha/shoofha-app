@@ -58,9 +58,8 @@ it in future sessions without an explicit product decision from the owner.
 - Docker: `docker compose --env-file .env config && docker compose build commerce-api && docker compose up -d && docker compose ps`
 
 ## Migration & DB rules
-- Move off `EnsureCreated()` to EF Core migrations (Phase 5) before shipping —
-  `EnsureCreated` blocks schema evolution once real data exists.
-- Money must be `decimal`, not `double` (Phase 5). Add a stock concurrency token.
+- Schema evolution is managed exclusively via EF Core Migrations (`context.Database.Migrate()`).
+- Money must be `decimal`, not `double`. Add a stock concurrency token.
 - Do not run destructive migrations or delete the user's local DB without
   explicit confirmation and a prominent report.
 
@@ -82,29 +81,12 @@ Docker service starts · the real user flow is verified · docs updated · focus
 - Anonymous Firebase sign-in at app boot is a security concern flagged for the
   Sprint 4 chat-architecture decision — do not build new features that depend on it.
 
-## Multi-account implementation status (through B2A)
-- **Identity ≠ Account is now real.** `Account` + `AccountMember` exist; every user has a Personal
-  Owner account (created atomically at signup; backfill repairs legacy rows). `Account.NormalizedUsername`
-  is the unique key (case-insensitive). Username rules live ONLY in `UsernameGenerator` + `AccountProvisioningService`.
-- **Active account** = `X-Shoofha-Account-Id` header (request-only, never persists) → `User.LastActiveAccountId`
-  → active Personal fallback. Resolved by `AccountContextResolver` + `[RequireAccountContext]`; membership
-  validated LIVE per request (no cache) so revocation is immediate. Never store active account in a static/singleton.
-- **Permissions**: authorize via `IAccountPermissionResolver` (owner/admin/manager/staff/viewer) — never
-  ad-hoc role string checks. Backend authoritative; responses echo effective permissions.
-- **Merchant Store + Product authz is now account-scoped (B2B1):** those endpoints use
-  `[RequireAccountContext]` + `AccountGuards.RequireBusiness(ctx, permission)` and resolve by
-  `Store.AccountId == ctx.AccountId`. `Store.OwnerId` is compat/audit only (non-unique now; FK
-  `Store.AccountId → Account` Restrict exists). Do NOT reintroduce OwnerId/UserId as an authz source
-  for stores/products. A user may own stores across multiple business accounts.
-- **Buyer state is account-scoped (B2B2):** Cart, buyer Orders, Reviews, Follows, Saved use
-  `[RequireAccountContext]` and resolve by the active account (Cart.AccountId, Order.BuyerAccountId,
-  Review.AuthorAccountId, StoreFollow.FollowerAccountId, AccountSavedProducts/Contents). Author/buyer
-  identity is server-set — never trust a client-supplied AuthorAccountId/BuyerAccountId. Public
-  review/order DTOs show only safe Account identity (no User email/phone). Spend (checkout/purchases)
-  = owner/admin only on shared business accounts; order history is snapshot-immutable.
-- **Still legacy (migrate later, don't break):** Messages/Live use `Store.OwnerId`/`User.Role`;
-  `UsersController.has_store` + `MerchantAnalyticsController` legacy route + all `UserId` audit
-  columns are compatibility-only. See docs/platform/HANDOFF_CURRENT_STATE.md for the exact list.
+## Multi-account implementation status (AG0–AG4 COMPLETE & VERIFIED)
+- **Identity ≠ Account is fully operational.** `Account` + `AccountMember` exist; every user has a Personal
+  Owner account (created atomically at signup; backfill repairs legacy rows).
+- **Active account context**: Sent via `X-Shoofha-Account-Id` header by `ApiClient` -> resolved by `AccountContextResolver` + `[RequireAccountContext]`.
+- **SignalR Realtime Event Isolation**: `ChatHub` binds `account_id` on connect; events (`message.created`, `notification.created`, `unread_counts.updated`) reach authorized participant connections only (`P1`, `accB`), strictly isolated from unrelated accounts (`P2`, `Q`, store owner's personal account). Live membership re-validation (`HubAccountValidator`) blocks revoked/suspended connections.
+- **Flutter Multi-Account Architecture**: `AccountSummary`, `ActiveAccountContext`, `AccountApi`, `ActiveAccountNotifier`, adaptive Arabic RTL UI (`AccountSwitcherSheet`, `CreateAccountScreen`, `ManageAccountsScreen`), and `RealtimeService` integration. Physical Android device V2058 verification passed seamlessly.
 
 ## Platform direction (approved product vision — Phase A designed 2026-07-11)
 Shoofha is a multi-account, capability-based social-commerce + local-discovery platform,

@@ -9,6 +9,7 @@ import 'package:shoofha/core/widgets/premium_dialog.dart';
 import 'package:shoofha/core/widgets/premium_snackbar.dart';
 import 'package:shoofha/features/auth/application/auth_notifier.dart';
 import 'package:shoofha/core/auth/guest_guard.dart';
+import 'package:shoofha/features/accounts/presentation/widgets/account_switcher_sheet.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -96,64 +97,78 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           // User Info
                           Padding(
                             padding: EdgeInsets.fromLTRB(px, h * 0.08, px, h * 0.03),
-                            child: Row(
-                              children: [
-                                // Avatar
-                                Hero(
-                                  tag: 'profile-avatar',
-                                  child: Container(
-                                    width: h * 0.09,
-                                    height: h * 0.09,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: Colors.white.withValues(alpha: 0.15),
-                                      border: Border.all(color: Colors.white.withValues(alpha: 0.4), width: 2),
-                                    ),
-                                    alignment: Alignment.center,
+                            child: InkWell(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                showAccountSwitcherSheet(context);
+                              },
+                              borderRadius: BorderRadius.circular(16),
+                              child: Row(
+                                children: [
+                                  // Avatar
+                                  Hero(
+                                    tag: 'profile-avatar',
                                     child: Container(
-                                      width: h * 0.075,
-                                      height: h * 0.075,
-                                      decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white),
+                                      width: h * 0.09,
+                                      height: h * 0.09,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: Colors.white.withValues(alpha: 0.15),
+                                        border: Border.all(color: Colors.white.withValues(alpha: 0.4), width: 2),
+                                      ),
                                       alignment: Alignment.center,
-                                      child: Text(
-                                        initials,
-                                        style: theme.textTheme.headlineSmall?.copyWith(
-                                          color: AppColors.navy,
-                                          fontWeight: FontWeight.w900,
+                                      child: Container(
+                                        width: h * 0.075,
+                                        height: h * 0.075,
+                                        decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white),
+                                        alignment: Alignment.center,
+                                        child: Text(
+                                          initials,
+                                          style: theme.textTheme.headlineSmall?.copyWith(
+                                            color: AppColors.navy,
+                                            fontWeight: FontWeight.w900,
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
-                                ),
-                                SizedBox(width: w * 0.045),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        displayName,
-                                        style: theme.textTheme.titleLarge?.copyWith(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.w800,
+                                  SizedBox(width: w * 0.045),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                displayName,
+                                                style: theme.textTheme.titleLarge?.copyWith(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            const Icon(Icons.swap_vert_rounded, color: Colors.white70, size: 20),
+                                          ],
                                         ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      SizedBox(height: h * 0.004),
-                                      Text(
-                                        email,
-                                        style: theme.textTheme.bodySmall?.copyWith(
-                                          color: Colors.white.withValues(alpha: 0.75),
-                                          fontWeight: FontWeight.w500,
+                                        SizedBox(height: h * 0.004),
+                                        Text(
+                                          email,
+                                          style: theme.textTheme.bodySmall?.copyWith(
+                                            color: Colors.white.withValues(alpha: 0.75),
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                         ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ],

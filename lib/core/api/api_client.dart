@@ -80,7 +80,10 @@ class ApiClient {
     await _secureStorage.delete(key: _kRefreshToken);
   }
 
-  static Future<Map<String, String>> _headers({bool auth = true}) async {
+  // ✅ Active Account ID for X-Shoofha-Account-Id header injection
+  static String? activeAccountId;
+
+  static Future<Map<String, String>> _headers({bool auth = true, String? path}) async {
     final headers = <String, String>{
       'Content-Type': 'application/json',
       'Accept': 'application/json',
@@ -89,6 +92,11 @@ class ApiClient {
     if (auth) {
       final token = await getToken();
       if (token != null) headers['Authorization'] = 'Bearer $token';
+    }
+    if (activeAccountId != null && activeAccountId!.isNotEmpty) {
+      if (path == null || !path.startsWith('/auth/')) {
+        headers['X-Shoofha-Account-Id'] = activeAccountId!;
+      }
     }
     return headers;
   }
@@ -166,14 +174,14 @@ class ApiClient {
     try {
       final response = await _executeWithRetry(() async {
         return await _client
-            .get(uri, headers: await _headers(auth: auth))
+            .get(uri, headers: await _headers(auth: auth, path: path))
             .timeout(_timeout);
       });
       if (response.statusCode == 401 && auth) {
         final newToken = await refreshTokens();
         if (newToken != null) {
           final retryResponse = await _client
-              .get(uri, headers: await _headers(auth: auth))
+              .get(uri, headers: await _headers(auth: auth, path: path))
               .timeout(_timeout);
           return _handleResponse(retryResponse, authSent: auth);
         } else {
@@ -203,7 +211,7 @@ class ApiClient {
         return await _client
             .post(
               uri,
-              headers: await _headers(auth: auth),
+              headers: await _headers(auth: auth, path: path),
               body: body != null ? jsonEncode(body) : null,
             )
             .timeout(_timeoutLong);
@@ -214,7 +222,7 @@ class ApiClient {
           final retryResponse = await _client
               .post(
                 uri,
-                headers: await _headers(auth: auth),
+                headers: await _headers(auth: auth, path: path),
                 body: body != null ? jsonEncode(body) : null,
               )
               .timeout(_timeoutLong);
@@ -245,7 +253,7 @@ class ApiClient {
         return await _client
             .put(
               uri,
-              headers: await _headers(auth: auth),
+              headers: await _headers(auth: auth, path: path),
               body: body != null ? jsonEncode(body) : null,
             )
             .timeout(_timeout);
@@ -256,7 +264,7 @@ class ApiClient {
           final retryResponse = await _client
               .put(
                 uri,
-                headers: await _headers(auth: auth),
+                headers: await _headers(auth: auth, path: path),
                 body: body != null ? jsonEncode(body) : null,
               )
               .timeout(_timeout);
@@ -281,12 +289,12 @@ class ApiClient {
     final uri = Uri.parse('$baseUrl$path');
     try {
       final response = await _executeWithRetry(() async {
-        return await _client.delete(uri, headers: await _headers(auth: auth)).timeout(_timeout);
+        return await _client.delete(uri, headers: await _headers(auth: auth, path: path)).timeout(_timeout);
       });
       if (response.statusCode == 401 && auth) {
         final newToken = await refreshTokens();
         if (newToken != null) {
-          final retryResponse = await _client.delete(uri, headers: await _headers(auth: auth)).timeout(_timeout);
+          final retryResponse = await _client.delete(uri, headers: await _headers(auth: auth, path: path)).timeout(_timeout);
           if (retryResponse.statusCode == 204) return {'success': true};
           return _handleResponse(retryResponse, authSent: auth);
         } else {

@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shoofha/core/localization/app_localizations.dart';
 import 'package:shoofha/features/messages/application/messages_controller.dart';
 import 'package:shoofha/features/cart/application/cart_controller.dart';
+import 'package:shoofha/features/accounts/presentation/widgets/account_switcher_sheet.dart';
 
 class MainShellTabs {
   static final ValueNotifier<int> index = ValueNotifier<int>(0);
@@ -248,6 +249,7 @@ class _BottomNav extends StatelessWidget {
                         unread: isTargetTab ? numberToDisplay : 0,
                         isLight: isLight,
                         onTap: () => onTap(i),
+                        onLongPress: i == 4 ? () => showAccountSwitcherSheet(context) : null,
                       ),
                     );
                   },
@@ -268,6 +270,7 @@ class _Tab extends StatefulWidget {
   final int unread;
   final bool isLight;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   const _Tab({
     required this.icon,
     required this.activeIcon,
@@ -277,6 +280,7 @@ class _Tab extends StatefulWidget {
     this.unread = 0,
     required this.isLight,
     required this.onTap,
+    this.onLongPress,
   });
 
   @override
@@ -321,6 +325,7 @@ class _TabState extends State<_Tab> with SingleTickerProviderStateMixin {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
       child: AnimatedBuilder(
         animation: _bounce,
         builder: (_, child) => Transform.scale(scale: _scale.value, child: child),

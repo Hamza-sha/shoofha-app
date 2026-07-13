@@ -325,3 +325,6 @@ public class HangfireAdminAuthorizationFilter : Hangfire.Dashboard.IDashboardAut
     }
 }
 
+public partial class Program { }
+
+
