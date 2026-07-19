@@ -88,6 +88,24 @@ Docker service starts · the real user flow is verified · docs updated · focus
 - **SignalR Realtime Event Isolation**: `ChatHub` binds `account_id` on connect; events (`message.created`, `notification.created`, `unread_counts.updated`) reach authorized participant connections only (`P1`, `accB`), strictly isolated from unrelated accounts (`P2`, `Q`, store owner's personal account). Live membership re-validation (`HubAccountValidator`) blocks revoked/suspended connections.
 - **Flutter Multi-Account Architecture**: `AccountSummary`, `ActiveAccountContext`, `AccountApi`, `ActiveAccountNotifier`, adaptive Arabic RTL UI (`AccountSwitcherSheet`, `CreateAccountScreen`, `ManageAccountsScreen`), and `RealtimeService` integration. Physical Android device V2058 verification passed seamlessly.
 
+## Social discovery status (SD1 FOUNDATION COMPLETE — 2026-07-18)
+- **The Feed is a multi-stage server pipeline, never one query/endpoint:**
+  `GET /api/v1/feed` (account-scoped, cursor-paginated) → `IFeedCandidateSource`×8 →
+  merge/dedup → mandatory eligibility gate (never overridden by score) → config-weighted
+  rule scorer (transparent reason codes — NOT ML) → deterministic diversity reranker →
+  page assembly + `FeedRequestLog`. Config lives in `Feed:*`; per-source kill switches.
+- **Telemetry**: `POST /api/v1/events` — EVENT_TAXONOMY_V1, closed allowlist, typed
+  columns only, idempotent per (AccountId, EventId), identity stamped server-side.
+  Flutter events go ONLY through `FeedInteractionLogger` (never hand-built in UI).
+- **Experiments**: `IExperimentService` — deterministic SHA-256 account bucketing,
+  server-authoritative, kill-switched (`Experiments:{key}:*`); clients cannot self-assign.
+- **Account isolation**: personalization, feedback, experiments, cursor sessions, events
+  and cache keys are all ACTIVE-ACCOUNT-scoped; `discoveryFeedProvider` rebuilds on switch.
+- Docs in `docs/discovery/` are the contract — extend the pipeline stages (e.g. future
+  Two-Tower/ANN retrieval) behind the existing interfaces; do not bypass them.
+- Home "Following"/"Search" modes still use the legacy client feed path (legacy `/reels`
+  endpoints still absent in .NET) — migrate them onto `/feed` surfaces in a later checkpoint.
+
 ## Platform direction (approved product vision — Phase A designed 2026-07-11)
 Shoofha is a multi-account, capability-based social-commerce + local-discovery platform,
 not a single product-cart app. Two architectural principles govern all new work:
