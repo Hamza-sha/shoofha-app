@@ -39,6 +39,10 @@ namespace Shoofha.Infrastructure.Data
         public DbSet<AccountSavedProduct> AccountSavedProducts { get; set; } = null!;
         public DbSet<AccountSavedContent> AccountSavedContents { get; set; } = null!;
         public DbSet<CheckoutSession> CheckoutSessions { get; set; } = null!;
+        public DbSet<FeedInteractionEvent> FeedInteractionEvents { get; set; } = null!;
+        public DbSet<AccountContentFeedback> AccountContentFeedbacks { get; set; } = null!;
+        public DbSet<ExperimentAssignment> ExperimentAssignments { get; set; } = null!;
+        public DbSet<FeedRequestLog> FeedRequestLogs { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -124,6 +128,7 @@ namespace Shoofha.Infrastructure.Data
                 entity.HasIndex(p => p.StoreId);
                 entity.HasIndex(p => p.Category);
                 entity.HasIndex(p => new { p.StoreId, p.Category, p.IsActive });
+                entity.HasIndex(p => p.CreatedAt); // feed fresh-candidate scan
 
                 entity.HasOne(p => p.Store)
                     .WithMany(s => s.Products)
@@ -216,6 +221,7 @@ namespace Shoofha.Infrastructure.Data
             {
                 entity.HasIndex(r => r.StoreId);
                 entity.HasIndex(r => new { r.StoreId, r.CreatedAt });
+                entity.HasIndex(r => r.CreatedAt); // feed fresh/trending window scan
 
                 entity.HasOne(r => r.Store)
                     .WithMany(s => s.Reels)
@@ -393,6 +399,38 @@ namespace Shoofha.Infrastructure.Data
                     .WithMany()
                     .HasForeignKey(usd => usd.UserId)
                     .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // ---- Social discovery (SD1) — additive tables only ----
+
+            // FeedInteractionEvent: telemetry ingest (EVENT_TAXONOMY_V1).
+            modelBuilder.Entity<FeedInteractionEvent>(entity =>
+            {
+                // Idempotent ingest: one row per (account, client event id).
+                entity.HasIndex(e => new { e.AccountId, e.EventId }).IsUnique();
+                entity.HasIndex(e => new { e.AccountId, e.EventType, e.ServerReceivedAt });
+                entity.HasIndex(e => new { e.ItemType, e.ItemId });
+                entity.HasIndex(e => e.FeedRequestId);
+            });
+
+            // AccountContentFeedback: hidden/reported/not_interested per account.
+            modelBuilder.Entity<AccountContentFeedback>(entity =>
+            {
+                entity.HasIndex(f => new { f.AccountId, f.ItemType, f.ItemId, f.FeedbackType }).IsUnique();
+                entity.HasIndex(f => new { f.AccountId, f.FeedbackType }); // eligibility gate read
+            });
+
+            // ExperimentAssignment: one exposure record per (account, experiment).
+            modelBuilder.Entity<ExperimentAssignment>(entity =>
+            {
+                entity.HasIndex(a => new { a.AccountId, a.ExperimentKey }).IsUnique();
+            });
+
+            // FeedRequestLog: per-page measurement backbone.
+            modelBuilder.Entity<FeedRequestLog>(entity =>
+            {
+                entity.HasIndex(l => new { l.AccountId, l.CreatedAt });
+                entity.HasIndex(l => new { l.Surface, l.CreatedAt });
             });
         }
     }

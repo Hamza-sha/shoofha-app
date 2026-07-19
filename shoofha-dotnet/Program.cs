@@ -82,6 +82,24 @@ builder.Services.AddScoped<AccountContext>();
 builder.Services.AddScoped<IAccountContext>(sp => sp.GetRequiredService<AccountContext>());
 builder.Services.AddScoped<AccountContextResolver>();
 builder.Services.AddScoped<HubAccountValidator>();
+
+// --- Social discovery feed (SD1): candidate sources → gate → scorer → reranker ---
+builder.Services.Configure<Shoofha.Infrastructure.Feed.FeedOptions>(
+    builder.Configuration.GetSection(Shoofha.Infrastructure.Feed.FeedOptions.SectionName));
+builder.Services.AddScoped<IFeedCandidateSource, Shoofha.Infrastructure.Feed.Sources.FollowingCandidateSource>();
+builder.Services.AddScoped<IFeedCandidateSource, Shoofha.Infrastructure.Feed.Sources.FreshCandidateSource>();
+builder.Services.AddScoped<IFeedCandidateSource, Shoofha.Infrastructure.Feed.Sources.TrendingCandidateSource>();
+builder.Services.AddScoped<IFeedCandidateSource, Shoofha.Infrastructure.Feed.Sources.NearbyCandidateSource>();
+builder.Services.AddScoped<IFeedCandidateSource, Shoofha.Infrastructure.Feed.Sources.CategoryAffinityCandidateSource>();
+builder.Services.AddScoped<IFeedCandidateSource, Shoofha.Infrastructure.Feed.Sources.StoreAffinityCandidateSource>();
+builder.Services.AddScoped<IFeedCandidateSource, Shoofha.Infrastructure.Feed.Sources.CommerceIntentCandidateSource>();
+builder.Services.AddScoped<IFeedCandidateSource, Shoofha.Infrastructure.Feed.Sources.ExplorationCandidateSource>();
+builder.Services.AddScoped<Shoofha.Infrastructure.Feed.FeedEligibilityFilter>();
+builder.Services.AddScoped<Shoofha.Infrastructure.Feed.FeedPersonalizationLoader>();
+builder.Services.AddScoped<Shoofha.Infrastructure.Feed.FeedScorer>();
+builder.Services.AddScoped<Shoofha.Infrastructure.Feed.FeedDiversityReranker>();
+builder.Services.AddScoped<Shoofha.Infrastructure.Feed.FeedAssemblyService>();
+builder.Services.AddScoped<IExperimentService, ExperimentService>();
 builder.Services.AddHttpClient();
 builder.Services.AddSignalR();
 

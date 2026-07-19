@@ -75,6 +75,43 @@ namespace Shoofha.WebApi.Migrations
                     b.ToTable("Accounts");
                 });
 
+            modelBuilder.Entity("Shoofha.Domain.Entities.AccountContentFeedback", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AccountId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FeedbackType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ItemId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ItemType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ReasonCode")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "FeedbackType");
+
+                    b.HasIndex("AccountId", "ItemType", "ItemId", "FeedbackType")
+                        .IsUnique();
+
+                    b.ToTable("AccountContentFeedbacks");
+                });
+
             modelBuilder.Entity("Shoofha.Domain.Entities.AccountMember", b =>
                 {
                     b.Property<string>("Id")
@@ -624,6 +661,179 @@ namespace Shoofha.WebApi.Migrations
                     b.ToTable("Coupons");
                 });
 
+            modelBuilder.Entity("Shoofha.Domain.Entities.ExperimentAssignment", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AccountId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("AssignedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("BucketValue")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ExperimentKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Variant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "ExperimentKey")
+                        .IsUnique();
+
+                    b.ToTable("ExperimentAssignments");
+                });
+
+            modelBuilder.Entity("Shoofha.Domain.Entities.FeedInteractionEvent", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AccountId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("CandidateSource")
+                        .HasColumnType("text");
+
+                    b.Property<string>("CreatorAccountId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("EventVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ExperimentId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FeedRequestId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ItemId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ItemType")
+                        .HasColumnType("text");
+
+                    b.Property<string>("MetricName")
+                        .HasColumnType("text");
+
+                    b.Property<double?>("MetricValue")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateTime?>("OccurredAtClient")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("Position")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ReasonCode")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("ServerReceivedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SessionId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("StoreId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Surface")
+                        .HasColumnType("text");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long?>("WatchTimeMs")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FeedRequestId");
+
+                    b.HasIndex("AccountId", "EventId")
+                        .IsUnique();
+
+                    b.HasIndex("ItemType", "ItemId");
+
+                    b.HasIndex("AccountId", "EventType", "ServerReceivedAt");
+
+                    b.ToTable("FeedInteractionEvents");
+                });
+
+            modelBuilder.Entity("Shoofha.Domain.Entities.FeedRequestLog", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AccountId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("CandidateCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("DurationMs")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("EligibleCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ExperimentId")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Limit")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Offset")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ReturnedCount")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("ServedFromCache")
+                        .HasColumnType("boolean");
+
+                    b.Property<long>("SessionSeed")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Surface")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "CreatedAt");
+
+                    b.HasIndex("Surface", "CreatedAt");
+
+                    b.ToTable("FeedRequestLogs");
+                });
+
             modelBuilder.Entity("Shoofha.Domain.Entities.LiveStream", b =>
                 {
                     b.Property<string>("Id")
@@ -973,6 +1183,8 @@ namespace Shoofha.WebApi.Migrations
 
                     b.HasIndex("Category");
 
+                    b.HasIndex("CreatedAt");
+
                     b.HasIndex("StoreId");
 
                     b.HasIndex("StoreId", "Category", "IsActive");
@@ -1012,6 +1224,8 @@ namespace Shoofha.WebApi.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CreatedAt");
 
                     b.HasIndex("StoreId");
 
