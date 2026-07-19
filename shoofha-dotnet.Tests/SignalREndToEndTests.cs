@@ -2,9 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Connections.Features;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using Shoofha.Application.DTOs;
 using Shoofha.Application.Interfaces;
@@ -101,6 +106,7 @@ namespace Shoofha.Tests
 
             public IClientProxy Client(string connectionId) => GetOrCreateConnection(connectionId);
             public IClientProxy Caller => throw new NotImplementedException();
+            public IClientProxy Others => throw new NotImplementedException();
             public IClientProxy All => throw new NotImplementedException();
             public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => throw new NotImplementedException();
             public IClientProxy Clients(IReadOnlyList<string> connectionIds) => throw new NotImplementedException();
@@ -161,24 +167,32 @@ namespace Shoofha.Tests
         {
             private readonly string _connectionId;
             private readonly ClaimsPrincipal _user;
-            private readonly HttpContext _httpContext;
+            private readonly IFeatureCollection _features;
             private readonly IDictionary<object, object?> _items = new Dictionary<object, object?>();
 
             public MockHubCallerContext(string connectionId, ClaimsPrincipal user, HttpContext httpContext)
             {
                 _connectionId = connectionId;
                 _user = user;
-                _httpContext = httpContext;
+                // Context.GetHttpContext() is an extension that reads
+                // Features.Get<IHttpContextFeature>() — feed it the test HttpContext.
+                var features = new FeatureCollection();
+                features.Set<IHttpContextFeature>(new TestHttpContextFeature { HttpContext = httpContext });
+                _features = features;
+            }
+
+            private class TestHttpContextFeature : IHttpContextFeature
+            {
+                public HttpContext? HttpContext { get; set; }
             }
 
             public override string ConnectionId => _connectionId;
             public override string? UserIdentifier => _user.FindFirst(ClaimTypes.NameIdentifier)?.Value;
             public override ClaimsPrincipal? User => _user;
             public override IDictionary<object, object?> Items => _items;
-            public override IFeatureCollection Features => throw new NotImplementedException();
+            public override IFeatureCollection Features => _features;
             public override CancellationToken ConnectionAborted => CancellationToken.None;
 
-            public override HttpContext GetHttpContext() => _httpContext;
             public bool Aborted { get; private set; }
             public override void Abort() => Aborted = true;
         }
@@ -213,7 +227,11 @@ namespace Shoofha.Tests
             db.Stores.Add(new Store { Id = "s1", AccountId = "accB", OwnerId = "uSeller", Name = "Rotana Sabaya", Slug = "rotana-sabaya", Category = "fashion" });
 
             // Conversation P1 <-> accB
-            var conv = new Conversation { Id = "c1", StoreId = "s1", BuyerAccountId = "P1", UpdatedAt = DateTime.UtcNow };
+            var conv = new Conversation
+            {
+                Id = "c1", StoreId = "s1", UserId = "u1",
+                StoreName = "Rotana Sabaya", CustomerName = "User 1", UpdatedAt = DateTime.UtcNow
+            };
             db.Conversations.Add(conv);
             db.ConversationParticipants.Add(new ConversationParticipant { Id = "cp1", ConversationId = "c1", AccountId = "P1", Status = "active" });
             db.ConversationParticipants.Add(new ConversationParticipant { Id = "cp2", ConversationId = "c1", AccountId = "accB", Status = "active" });
