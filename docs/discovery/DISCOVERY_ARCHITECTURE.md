@@ -1,0 +1,95 @@
+# Social Discovery Architecture (SD1 foundation)
+
+## 1. Current-feed audit (from real code, 2026-07-13)
+- **No feed endpoint / no ReelsController in .NET.** Flutter `reel_api.dart` calls `/reels`,
+  `/reels/for-you`, `/reels/trending`, `/reels/{id}/like|save|click` — **none exist** in .NET (only
+  `RecommendationsController` → `/recommendations/products`, `/recommendations/stores`). The home feed
+  is effectively broken against the official backend.
+- **Feed logic lives in the Flutter client.** `FeedController` (StateNotifier) holds intent-weight
+  maps, decay, tokenized search signals, following-store filters — a client-side heuristic ordering.
+  Page size 15, page-number pagination, infinite scroll. Not account-scoped (keyed off reactions/
+  favorites, not the active account).
+- **Zero interaction telemetry reaches the backend.** Flutter `AnalyticsService` only does
+  `setUserId/Role`, `logLogin/SignUp/GuestEntry` (Firebase). No impression/click/watch-time/save/
+  cart/hide/report events are sent anywhere. `AnalyticsEvent` entity exists (`UserId/StoreId/
+  ProductId/EventType/Payload`) but **has no ingest endpoint and no AccountId** (pre-multi-account).
+- **No candidate sources, no ranking service, no diversity, no eligibility gate** on the server.
+- **Pagination:** page-number (`page`/`per_page`), not cursor. **Caching:** store/product lists cached
+  in Redis 5 min; no feed-assembly cache; trending counters absent. **Indexes:** `Reel(StoreId,CreatedAt)`
+  only; no feed candidate indexes. **SignalR:** ChatHub (B2B3) — no feed effect.
+- **Account scoping:** the feed does not use `IAccountContext` at all today.
+
+**Conclusion:** there is no discovery *system* — just a broken client heuristic with no measurement.
+SD1 builds the measurable multi-stage foundation without ML.
+
+## 2. The pipeline (SD1)
+```
+GET /api/v1/feed  (account-scoped via IAccountContext, cursor paginated)
+  → IFeedCandidateSource[]  (Following / Fresh / Trending / Nearby / CategoryAffinity / StoreAffinity /
+                             CommerceIntent / Exploration — independent services, config-toggled)
+  → Merge (union of candidates, keep best base score per (type,id))
+  → Deduplication (same entity collapsed)
+  → Eligibility & Integrity Filter (MANDATORY GATE — deleted/inactive/out-of-stock/hidden/reported/
+                                    blocked/out-of-range removed; never overridden by score)
+  → Lightweight Ranking v1 (config-weighted rule scorer → transparent reason_code)
+  → Diversity Reranker (per-store/creator caps, category balance, exploration %, small-store slots)
+  → Page Assembly (cursor, cache_hint_seconds, feed_request_id, experiment_id)
+  → FeedRequestLog (measurement)
+Flutter: account-keyed FeedRepository → FeedController → prefetch + interaction logger → POST /events
+```
+Everything is an interface so Two-Tower retrieval / ANN / a feature store can replace a stage later
+without touching the controller or Flutter. **No ML in SD1.**
+
+## 3. Backend building blocks (IMPLEMENTED)
+- `Application/Interfaces/IFeedCandidateSource.cs` (+ `FeedItemTypes`, `FeedQueryContext`,
+  `FeedCandidate`), `FeedEventTypes.cs`, `IExperimentService.cs`, `Application/DTOs/FeedDtos.cs`.
+- `Infrastructure/Feed/`: `FeedOptions.cs` (ALL tuning, config-bound), `FeedCursor.cs`,
+  `FeedEligibilityFilter.cs` (mandatory gate + bulk hydration), `FeedPersonalization.cs`
+  (account-scoped affinity loader), `FeedScorer.cs`, `FeedDiversityReranker.cs`,
+  `FeedAssemblyService.cs` (orchestrator + assembly cache + FeedRequestLog), and
+  `Sources/` — 8 independent sources (following, fresh, trending, nearby,
+  category_affinity, store_affinity, commerce_intent, exploration).
+- `Infrastructure/Services/ExperimentService.cs` — deterministic SHA-256 account bucketing.
+- `WebApi/Controllers/FeedController.cs` (`GET /api/v1/feed`),
+  `EventsController.cs` (`POST /api/v1/events`, idempotent batch ingest).
+- Config: `Feed:Weights:*`, `Feed:Diversity:*`, `Feed:Sources:*`, `Experiments:*`
+  (see EXPERIMENTATION_FOUNDATION.md). One broken source degrades the feed, never kills it.
+
+## 4. New tables (additive migration `AddFeedDiscovery`)
+`FeedInteractionEvents` (unique `(AccountId,EventId)`), `AccountContentFeedbacks`
+(unique `(AccountId,ItemType,ItemId,FeedbackType)`), `ExperimentAssignments`
+(unique `(AccountId,ExperimentKey)`), `FeedRequestLogs`; plus feed-scan indexes
+`Reels(CreatedAt)`, `Products(CreatedAt)`. Up() = 4×CREATE TABLE + 11×CREATE INDEX,
+zero drops/alters — SQL inspected. No ML tables.
+
+## 5. Account scoping (verified by tests)
+Candidates, feedback/hidden items, personalization, experiments, cursor sessions,
+events and cache keys are ALL keyed by the **active account** (`IAccountContext`),
+never the User. P1 hiding content never affects P2; same seed + different account
+⇒ different cache entries and independent ranking.
+
+## 6. Flutter architecture (IMPLEMENTED)
+- `core/api/feed_api.dart` — `GET /feed` + `POST /events` (account header automatic).
+- `features/feed/domain/discovery_feed_models.dart` — typed contract models +
+  `toFeedReel()` adapter so the existing `FeedReelCard` renders unchanged.
+- `features/feed/application/discovery_feed_controller.dart` —
+  `discoveryFeedProvider(surface)`: autoDispose family that WATCHES the active
+  account id ⇒ account switch rebuilds a fresh loading state (no stale flash, no
+  leak); cursor pagination with cross-page dedupe and a hard in-flight guard.
+- `features/feed/application/feed_interaction_logger.dart` — the ONLY place events
+  are constructed: session boundaries, impression-once semantics, 2 s visibility
+  timer, 20-event/15 s batching, retry-safe queue, flush+clear on account switch.
+- `active_account_notifier.dart` now flushes telemetry under the old account and
+  invalidates the legacy feed provider on switch.
+- Home "For You" is served by the discovery feed (`surface=home`,
+  `content_types=reel`); Following/Search remain on the legacy client controller
+  until their surfaces migrate (documented limitation — legacy `/reels` endpoints
+  still don't exist server-side).
+
+## 7. Performance instrumentation
+Server: `FeedRequestLogs` records per-page `DurationMs`, candidate/eligible/returned
+counts, cache hit, experiment — the before/after baseline for every future ranking
+change. Client: `feed_requested`, `feed_page_loaded` and `perf_metric`
+(`feed_request_latency`) flow through `/events` per surface. Remaining §11 metrics
+(first-frame, scroll frame drops, …) are defined in the taxonomy (`perf_metric`)
+and wired incrementally.
