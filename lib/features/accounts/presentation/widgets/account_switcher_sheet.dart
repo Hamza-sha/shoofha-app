@@ -305,7 +305,7 @@ class _AccountRow extends StatelessWidget {
       onTap: (isDisabled || isSuspended || isDeleted) ? null : onTap,
       borderRadius: BorderRadius.circular(16),
       child: Container(
-        minHeight: 56,
+        constraints: const BoxConstraints(minHeight: 56),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
           color: account.isActive

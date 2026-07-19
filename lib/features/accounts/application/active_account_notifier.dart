@@ -7,6 +7,8 @@ import 'package:shoofha/core/services/realtime_service.dart';
 import 'package:shoofha/features/accounts/domain/account_models.dart';
 import 'package:shoofha/features/messages/application/messages_controller.dart';
 import 'package:shoofha/features/cart/application/cart_controller.dart';
+import 'package:shoofha/features/feed/application/feed_controller.dart';
+import 'package:shoofha/features/feed/application/feed_interaction_logger.dart';
 
 const _kActiveAccountIdKey = 'shoofha_active_account_id';
 
@@ -115,6 +117,10 @@ class ActiveAccountNotifier extends StateNotifier<ActiveAccountState> {
     final previousAccountId = ApiClient.activeAccountId;
 
     try {
+      // 0. Flush queued feed telemetry under the OLD account header, then
+      //    clear it — events must never be attributed across accounts.
+      await ref.read(feedInteractionLoggerProvider).onAccountSwitching();
+
       // 1. Send switch request to backend
       final newContext = await AccountApi.switchActiveAccount(targetAccountId);
 
@@ -126,9 +132,12 @@ class ActiveAccountNotifier extends StateNotifier<ActiveAccountState> {
       await RealtimeService.disconnect();
       RealtimeService.connect(newContext.accountId);
 
-      // 4. Invalidate and refresh account-scoped state
+      // 4. Invalidate and refresh account-scoped state.
+      //    (discoveryFeedProvider watches the active account id and rebuilds
+      //    itself; the legacy feed controller must be reset explicitly.)
       ref.invalidate(messagesControllerProvider);
       ref.invalidate(cartControllerProvider);
+      ref.invalidate(feedControllerProvider);
 
       // 5. Refresh accounts list
       final accounts = await AccountApi.getAccounts();

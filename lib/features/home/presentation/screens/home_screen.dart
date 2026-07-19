@@ -10,6 +10,7 @@ import 'package:shoofha/features/social/application/reactions_controller.dart';
 import 'package:shoofha/core/widgets/micro_celebrations.dart';
 
 import 'package:shoofha/features/auth/application/auth_notifier.dart';
+import 'package:shoofha/features/feed/application/discovery_feed_controller.dart';
 import 'package:shoofha/features/feed/application/feed_controller.dart';
 import 'package:shoofha/features/feed/application/feed_state.dart';
 
@@ -262,7 +263,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final paddingBottom = h * 0.072 + MediaQuery.paddingOf(context).bottom;
 
     final feedState = ref.watch(feedControllerProvider);
-    final reels = feedState.reels;
+    // SD1: "For You" is served by the account-scoped discovery feed
+    // (GET /feed). Following/search remain on the legacy controller until
+    // their surfaces are migrated. Switching accounts rebuilds the
+    // discovery provider (it watches the active account id) — no stale
+    // feed can flash.
+    final discovery = ref.watch(discoveryFeedProvider('home'));
+    final useDiscovery =
+        feedState.mode == FeedMode.forYou && discovery.accountId != null;
+    final reels = useDiscovery ? discovery.reels : feedState.reels;
+    final isFirstLoading =
+        useDiscovery ? discovery.isLoading : feedState.isLoading;
     final controller = _controllerForMode(feedState.mode);
 
     return Directionality(
@@ -296,7 +307,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 child: Builder(
                   key: ValueKey(feedState.mode),
                   builder: (_) {
-                    if (reels.isEmpty && feedState.isLoading) {
+                    if (reels.isEmpty && isFirstLoading) {
                       // Reel-shaped shimmer matching the actual feed card
                       // layout (full-bleed video + bottom info row). Way
                       // less jarring than a tiny white spinner over the
@@ -338,6 +349,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             .toList();
                         if (urlsToCache.isNotEmpty) {
                           VideoCacheService.preCacheVideos(urlsToCache);
+                        }
+
+                        if (useDiscovery) {
+                          final notifier =
+                              ref.read(discoveryFeedProvider('home').notifier);
+                          // Impression/visibility telemetry lives in the
+                          // logger — the UI never builds events itself.
+                          notifier.onActiveIndexChanged(index);
+                          if (index >= reels.length - 3) {
+                            notifier.loadMore(); // internally guarded
+                          }
+                          return;
                         }
 
                         if (!feedState.hasMore || feedState.isLoadingMore) {
