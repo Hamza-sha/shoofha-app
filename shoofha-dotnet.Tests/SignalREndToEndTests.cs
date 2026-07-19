@@ -398,7 +398,7 @@ namespace Shoofha.Tests
             using var factory = new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program>();
             using var scope = factory.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var jwtGen = scope.ServiceProvider.GetRequiredService<JwtTokenGenerator>();
+            var jwtGen = scope.ServiceProvider.GetRequiredService<IJwtTokenGenerator>();
 
             // Seed test user and account
             var user = new User { Id = "u_hub_test", Name = "Hub Test User", Email = "hubtest@shoofha.local", Phone = "0799999999", PasswordHash = "hash" };
