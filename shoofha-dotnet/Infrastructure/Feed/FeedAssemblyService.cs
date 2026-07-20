@@ -34,6 +34,19 @@ namespace Shoofha.Infrastructure.Feed
     public sealed record CachedFeedEntry(string Type, string Id, string Source, string Reason, double Score);
 
     /// <summary>
+    /// Either a page or a cursor error. ErrorCode is one of
+    /// FEED_CURSOR_EXPIRED (client refreshes the session) or
+    /// FEED_CURSOR_INVALID (tampered/foreign cursor — rejected).
+    /// </summary>
+    public sealed record FeedPageResult(FeedResponseDto? Page, string? ErrorCode)
+    {
+        public const string CursorExpired = "FEED_CURSOR_EXPIRED";
+        public const string CursorInvalid = "FEED_CURSOR_INVALID";
+        public static FeedPageResult Ok(FeedResponseDto page) => new(page, null);
+        public static FeedPageResult Error(string code) => new(null, code);
+    }
+
+    /// <summary>
     /// The multi-stage discovery pipeline:
     /// sources → merge/dedup → eligibility gate → rule scorer → diversity rerank
     /// → page slice → DTO mapping. The ranked id-list is cached per
@@ -54,6 +67,7 @@ namespace Shoofha.Infrastructure.Feed
         private readonly FeedDiversityReranker _reranker;
         private readonly IExperimentService _experiments;
         private readonly IRedisCacheService _cache;
+        private readonly FeedCursorProtector _cursorProtector;
         private readonly FeedOptions _options;
         private readonly ILogger<FeedAssemblyService> _logger;
 
@@ -66,6 +80,7 @@ namespace Shoofha.Infrastructure.Feed
             FeedDiversityReranker reranker,
             IExperimentService experiments,
             IRedisCacheService cache,
+            FeedCursorProtector cursorProtector,
             IOptions<FeedOptions> options,
             ILogger<FeedAssemblyService> logger)
         {
@@ -77,19 +92,40 @@ namespace Shoofha.Infrastructure.Feed
             _reranker = reranker;
             _experiments = experiments;
             _cache = cache;
+            _cursorProtector = cursorProtector;
             _options = options.Value;
             _logger = logger;
         }
 
-        public async Task<FeedResponseDto> GetPageAsync(FeedPageRequest request, CancellationToken ct = default)
+        public async Task<FeedPageResult> GetPageAsync(FeedPageRequest request, CancellationToken ct = default)
         {
             var stopwatch = Stopwatch.StartNew();
             var now = DateTime.UtcNow;
 
-            if (!FeedCursor.TryDecode(request.Cursor, out var seed, out var offset))
+            // Experiment first — the cursor is bound to the variant, so a
+            // reassignment ends the session instead of mixing two assemblies.
+            var experiment = await _experiments.GetVariantAsync(request.AccountId, RankingExperimentKey, ct);
+
+            long seed;
+            int offset;
+            long sessionStartUnix;
+            switch (_cursorProtector.Validate(request.Cursor, request.AccountId, request.Surface,
+                        experiment.ExperimentId, now, out var cursorPayload))
             {
-                seed = unchecked(now.Ticks ^ Random.Shared.NextInt64());
-                offset = 0;
+                case FeedCursorStatus.Valid:
+                    seed = cursorPayload.Seed;
+                    offset = cursorPayload.Offset;
+                    sessionStartUnix = cursorPayload.GeneratedAtUnix;
+                    break;
+                case FeedCursorStatus.None:
+                    seed = unchecked(now.Ticks ^ Random.Shared.NextInt64());
+                    offset = 0;
+                    sessionStartUnix = new DateTimeOffset(now).ToUnixTimeSeconds();
+                    break;
+                case FeedCursorStatus.Expired:
+                    return FeedPageResult.Error(FeedPageResult.CursorExpired);
+                default:
+                    return FeedPageResult.Error(FeedPageResult.CursorInvalid);
             }
 
             var limit = Math.Clamp(request.Limit <= 0 ? _options.DefaultPageSize : request.Limit,
@@ -107,8 +143,6 @@ namespace Shoofha.Infrastructure.Feed
                 Category = request.Category,
                 ContentTypes = request.ContentTypes
             };
-
-            var experiment = await _experiments.GetVariantAsync(request.AccountId, RankingExperimentKey, ct);
 
             // ---- Ranked list: assembly cache or full pipeline -------------------
             var cacheKey = $"feed:asm:{request.AccountId}:{request.Surface}:{seed}";
@@ -140,8 +174,10 @@ namespace Shoofha.Infrastructure.Feed
                 {
                     try
                     {
-                        await _cache.SetAsync(cacheKey, ranked,
-                            TimeSpan.FromSeconds(_options.AssemblyCacheTtlSeconds));
+                        // Never shorter than a live cursor session: pages within
+                        // the session must slice one pinned ordering.
+                        var ttl = Math.Max(_options.AssemblyCacheTtlSeconds, _options.CursorTtlSeconds);
+                        await _cache.SetAsync(cacheKey, ranked, TimeSpan.FromSeconds(ttl));
                     }
                     catch (Exception ex)
                     {
@@ -185,29 +221,38 @@ namespace Shoofha.Infrastructure.Feed
                 ExperimentId = experiment.ExperimentId
             }, ct);
 
-            return new FeedResponseDto
+            return FeedPageResult.Ok(new FeedResponseDto
             {
                 Items = items,
-                NextCursor = hasMore ? FeedCursor.Encode(seed, nextOffset) : null,
+                NextCursor = hasMore
+                    ? _cursorProtector.Encode(new FeedCursorPayload(
+                        seed, nextOffset, request.AccountId, request.Surface,
+                        experiment.ExperimentId, sessionStartUnix))
+                    : null,
                 HasMore = hasMore,
                 FeedRequestId = feedRequestId,
                 ExperimentId = experiment.ExperimentId,
                 GeneratedAt = now,
                 CacheHintSeconds = _options.CacheHintSeconds
-            };
+            });
         }
 
         // ---- Stage 1-6: sources → merge → gate → score → rerank ----------------
         private async Task<(List<CachedFeedEntry> Ranked, int CandidateCount, int EligibleCount)> AssembleAsync(
             FeedQueryContext context, CancellationToken ct)
         {
+            var surfaceAllowlist = _options.SourcesForSurface(context.Surface);
             var all = new List<FeedCandidate>();
+            var perSourceCounts = new Dictionary<string, int>();
             foreach (var source in _sources)
             {
                 if (!_options.SourceOptions(source.Key).Enabled) continue;
+                if (surfaceAllowlist != null && !surfaceAllowlist.Contains(source.Key)) continue;
                 try
                 {
-                    all.AddRange(await source.GetCandidatesAsync(context, _options.CandidateTakePerSource, ct));
+                    var produced = await source.GetCandidatesAsync(context, _options.CandidateTakePerSource, ct);
+                    perSourceCounts[source.Key] = produced.Count;
+                    all.AddRange(produced);
                 }
                 catch (Exception ex)
                 {
@@ -215,6 +260,9 @@ namespace Shoofha.Infrastructure.Feed
                     _logger.LogWarning(ex, "Feed candidate source {Source} failed.", source.Key);
                 }
             }
+            _logger.LogInformation("feed_sources surface={Surface} account={AccountId} counts={Counts}",
+                context.Surface, context.AccountId,
+                string.Join(",", perSourceCounts.Select(kv => $"{kv.Key}:{kv.Value}")));
 
             // Merge/dedup: one entry per entity, keeping the strongest source claim.
             // Score ties resolve by source specificity (a followed-store claim is a

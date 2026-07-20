@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Shoofha.Infrastructure.Feed
 {
@@ -25,9 +27,18 @@ namespace Shoofha.Infrastructure.Feed
         /// <summary>Client-facing cache hint (response field cache_hint_seconds).</summary>
         public int CacheHintSeconds { get; set; } = 30;
 
-        /// <summary>Short-lived per-(account,surface,seed) assembled-list cache.</summary>
+        /// <summary>
+        /// Lifetime of one pagination session, measured from its FIRST page.
+        /// After this the cursor returns FEED_CURSOR_EXPIRED and the client
+        /// refreshes. The assembly cache is held at least this long so pages
+        /// within a live session slice one pinned ordering.
+        /// </summary>
+        public int CursorTtlSeconds { get; set; } = 900;
+
+        /// <summary>Per-(account,surface,seed) assembled-list cache. Effective TTL
+        /// is max(this, CursorTtlSeconds) — never shorter than a live session.</summary>
         public bool AssemblyCacheEnabled { get; set; } = true;
-        public int AssemblyCacheTtlSeconds { get; set; } = 120;
+        public int AssemblyCacheTtlSeconds { get; set; } = 900;
 
         /// <summary>Freshness decay half-life for the scorer, in hours.</summary>
         public double FreshnessHalfLifeHours { get; set; } = 48;
@@ -46,6 +57,33 @@ namespace Shoofha.Infrastructure.Feed
 
         public FeedSourceOptions SourceOptions(string key) =>
             Sources.TryGetValue(key, out var o) ? o : FeedSourceOptions.Default;
+
+        /// <summary>
+        /// Which candidate sources each surface may use (config override:
+        /// Feed:SurfaceSources:{surface}). null = every enabled source.
+        /// home_following is a STRICT surface: followed-store content only.
+        /// </summary>
+        public Dictionary<string, List<string>> SurfaceSources { get; set; } = new();
+
+        private static readonly Dictionary<string, string[]> DefaultSurfaceSources = new()
+        {
+            ["home_for_you"] = Array.Empty<string>(), // empty = all sources
+            ["home_following"] = new[] { "following" },
+            ["explore"] = new[] { "trending", "fresh", "category_affinity", "nearby", "exploration" },
+            ["nearby"] = new[] { "nearby" },
+            ["products"] = new[] { "commerce_intent", "category_affinity", "store_affinity", "fresh" },
+            ["stores"] = new[] { "exploration", "nearby", "store_affinity" }
+        };
+
+        /// <summary>null ⇒ all enabled sources; otherwise the allowlist for the surface.</summary>
+        public IReadOnlySet<string>? SourcesForSurface(string surface)
+        {
+            if (SurfaceSources.TryGetValue(surface, out var configured) && configured.Count > 0)
+                return configured.ToHashSet();
+            if (DefaultSurfaceSources.TryGetValue(surface, out var defaults) && defaults.Length > 0)
+                return defaults.ToHashSet();
+            return null;
+        }
     }
 
     /// <summary>Rule-based scorer weights (Ranking V1 — transparent, NOT ML).</summary>
