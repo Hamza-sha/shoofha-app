@@ -31,17 +31,31 @@ namespace Shoofha.Tests
             return c;
         }
 
-        private static FeedAssemblyService BuildService(
+        /// <summary>Signing key depends only on config JWT:SecretKey ("" in tests),
+        /// so one shared protector signs cursors every built service accepts.</summary>
+        internal static readonly FeedCursorProtector SharedProtector =
+            new(new ConfigurationBuilder().Build(), Options.Create(new FeedOptions()));
+
+        internal static TrendingVelocityService BuildVelocity(
+            InMemoryTrendingBackend? backend = null, TrendingOptions? trendingOptions = null,
+            Func<DateTime>? clock = null) =>
+            new(backend ?? new InMemoryTrendingBackend(),
+                Options.Create(trendingOptions ?? new TrendingOptions()),
+                NullLogger<TrendingVelocityService>.Instance, clock);
+
+        internal static FeedAssemblyService BuildService(
             ApplicationDbContext db, FakeRedisCache? cache = null,
-            FeedOptions? feedOptions = null, IConfiguration? config = null)
+            FeedOptions? feedOptions = null, IConfiguration? config = null,
+            ITrendingVelocityService? velocity = null)
         {
             var options = Options.Create(feedOptions ?? new FeedOptions());
             cache ??= new FakeRedisCache();
+            var configuration = config ?? new ConfigurationBuilder().Build();
             var sources = new List<IFeedCandidateSource>
             {
                 new FollowingCandidateSource(db),
                 new FreshCandidateSource(db, options),
-                new TrendingCandidateSource(db, options),
+                new TrendingCandidateSource(db, options, velocity ?? BuildVelocity()),
                 new NearbyCandidateSource(db, options),
                 new CategoryAffinityCandidateSource(db),
                 new StoreAffinityCandidateSource(db),
@@ -49,11 +63,20 @@ namespace Shoofha.Tests
                 new ExplorationCandidateSource(db)
             };
             var experiments = new ExperimentService(
-                db, config ?? new ConfigurationBuilder().Build(), NullLogger<ExperimentService>.Instance);
+                db, configuration, NullLogger<ExperimentService>.Instance);
             return new FeedAssemblyService(
                 db, sources, new FeedEligibilityFilter(db), new FeedPersonalizationLoader(db),
                 new FeedScorer(options), new FeedDiversityReranker(options), experiments,
-                cache, options, NullLogger<FeedAssemblyService>.Instance);
+                cache, new FeedCursorProtector(configuration, options), options,
+                NullLogger<FeedAssemblyService>.Instance);
+        }
+
+        /// <summary>Unwraps a successful page (fails the test on cursor errors).</summary>
+        private static async Task<FeedResponseDto> GetPage(FeedAssemblyService svc, FeedPageRequest req)
+        {
+            var result = await svc.GetPageAsync(req);
+            Assert.Null(result.ErrorCode);
+            return result.Page!;
         }
 
         /// <summary>
@@ -126,14 +149,21 @@ namespace Shoofha.Tests
             return db;
         }
 
-        private static FeedPageRequest Request(string accountId, string? cursor = null, int limit = 20)
+        /// <summary>Signed session cursor for (seed, account) on the test surface.</summary>
+        internal static string FixedCursor(long seed, string accountId, int offset = 0,
+            string surface = "home", string experimentId = "feed_ranking_v1:control") =>
+            SharedProtector.Encode(new FeedCursorPayload(
+                seed, offset, accountId, surface, experimentId,
+                DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+
+        private static FeedPageRequest Request(string accountId, long? seed = null,
+            int limit = 20, string? cursor = null)
             => new()
             {
                 AccountId = accountId, UserId = "u1", Surface = "home",
-                Cursor = cursor, Limit = limit
+                Cursor = cursor ?? (seed.HasValue ? FixedCursor(seed.Value, accountId) : null),
+                Limit = limit
             };
-
-        private static string FixedCursor(long seed, int offset = 0) => FeedCursor.Encode(seed, offset);
 
         // ---------------- Eligibility & integrity ----------------
 
@@ -143,7 +173,7 @@ namespace Shoofha.Tests
             using var db = await SeedWorld();
             var svc = BuildService(db);
 
-            var page = await svc.GetPageAsync(Request("P1", FixedCursor(42), limit: 50));
+            var page = await GetPage(svc, Request("P1", 42, limit: 50));
             var ids = page.Items.Select(i => i.Id).ToHashSet();
 
             Assert.DoesNotContain("rX1", ids); // inactive store
@@ -166,8 +196,8 @@ namespace Shoofha.Tests
             await db.SaveChangesAsync();
             var svc = BuildService(db);
 
-            var p1 = await svc.GetPageAsync(Request("P1", FixedCursor(7), limit: 50));
-            var p2 = await svc.GetPageAsync(Request("P2", FixedCursor(7), limit: 50));
+            var p1 = await GetPage(svc, Request("P1", 7, limit: 50));
+            var p2 = await GetPage(svc, Request("P2", 7, limit: 50));
 
             Assert.DoesNotContain("rC1", p1.Items.Select(i => i.Id));
             Assert.Contains("rC1", p2.Items.Select(i => i.Id)); // isolation: P2 unaffected
@@ -184,7 +214,7 @@ namespace Shoofha.Tests
             await db.SaveChangesAsync();
             var svc = BuildService(db);
 
-            var page = await svc.GetPageAsync(Request("P1", FixedCursor(7), limit: 50));
+            var page = await GetPage(svc, Request("P1", 7, limit: 50));
             var ids = page.Items.Select(i => i.Id).ToHashSet();
 
             Assert.DoesNotContain("C", ids);
@@ -204,7 +234,7 @@ namespace Shoofha.Tests
             await db.SaveChangesAsync();
             var svc = BuildService(db);
 
-            var page = await svc.GetPageAsync(Request("P1", FixedCursor(11), limit: 50));
+            var page = await GetPage(svc, Request("P1", 11, limit: 50));
 
             Assert.Equal(1, page.Items.Count(i => i.Id == "rC1"));
             Assert.Equal(page.Items.Count, page.Items.Select(i => $"{i.ItemType}:{i.Id}").Distinct().Count());
@@ -217,17 +247,17 @@ namespace Shoofha.Tests
             var cache = new FakeRedisCache();
             var svc = BuildService(db, cache);
 
-            var page1 = await svc.GetPageAsync(Request("P1", FixedCursor(99), limit: 5));
+            var page1 = await GetPage(svc, Request("P1", 99, limit: 5));
             Assert.True(page1.HasMore);
             Assert.NotNull(page1.NextCursor);
 
-            var page2 = await svc.GetPageAsync(Request("P1", page1.NextCursor, limit: 5));
+            var page2 = await GetPage(svc, Request("P1", cursor: page1.NextCursor, limit: 5));
 
             var ids1 = page1.Items.Select(i => i.Id).ToHashSet();
             Assert.DoesNotContain(page2.Items, i => ids1.Contains(i.Id)); // disjoint
 
             // Same session re-request returns the same slice (assembly cache).
-            var page1Again = await svc.GetPageAsync(Request("P1", FixedCursor(99), limit: 5));
+            var page1Again = await GetPage(svc, Request("P1", 99, limit: 5));
             Assert.Equal(page1.Items.Select(i => i.Id), page1Again.Items.Select(i => i.Id));
         }
 
@@ -236,21 +266,27 @@ namespace Shoofha.Tests
         {
             using var db = await SeedWorld();
             // Two services with SEPARATE caches ⇒ two full assemblies.
-            var a = await BuildService(db, new FakeRedisCache()).GetPageAsync(Request("P1", FixedCursor(1234), limit: 30));
-            var b = await BuildService(db, new FakeRedisCache()).GetPageAsync(Request("P1", FixedCursor(1234), limit: 30));
+            var a = await GetPage(BuildService(db, new FakeRedisCache()), Request("P1", 1234, limit: 30));
+            var b = await GetPage(BuildService(db, new FakeRedisCache()), Request("P1", 1234, limit: 30));
 
             Assert.Equal(a.Items.Select(i => i.Id), b.Items.Select(i => i.Id));
             Assert.Equal(a.Items.Select(i => i.ReasonCode), b.Items.Select(i => i.ReasonCode));
         }
 
         [Fact]
-        public void Corrupt_cursor_falls_back_to_fresh_session()
+        public void Cursor_roundtrip_and_garbage_rejection()
         {
-            Assert.False(FeedCursor.TryDecode("not-a-cursor!!!", out _, out _));
-            Assert.False(FeedCursor.TryDecode(null, out _, out _));
-            Assert.True(FeedCursor.TryDecode(FeedCursor.Encode(5, 40), out var seed, out var offset));
-            Assert.Equal(5, seed);
-            Assert.Equal(40, offset);
+            var now = DateTime.UtcNow;
+            Assert.Equal(FeedCursorStatus.None,
+                SharedProtector.Validate(null, "P1", "home", "e:c", now, out _));
+            Assert.Equal(FeedCursorStatus.Invalid,
+                SharedProtector.Validate("not-a-cursor!!!", "P1", "home", "e:c", now, out _));
+
+            var cursor = FixedCursor(5, "P1", offset: 40);
+            Assert.Equal(FeedCursorStatus.Valid,
+                SharedProtector.Validate(cursor, "P1", "home", "feed_ranking_v1:control", now, out var payload));
+            Assert.Equal(5, payload.Seed);
+            Assert.Equal(40, payload.Offset);
         }
 
         // ---------------- Personalization & isolation ----------------
@@ -263,8 +299,8 @@ namespace Shoofha.Tests
             await db.SaveChangesAsync();
             var svc = BuildService(db);
 
-            var p1 = await svc.GetPageAsync(Request("P1", FixedCursor(5), limit: 50));
-            var p2 = await svc.GetPageAsync(Request("P2", FixedCursor(5), limit: 50));
+            var p1 = await GetPage(svc, Request("P1", 5, limit: 50));
+            var p2 = await GetPage(svc, Request("P2", 5, limit: 50));
 
             var p1FirstA = p1.Items.FindIndex(i => i.Reel?.StoreId == "A");
             Assert.True(p1FirstA >= 0);
@@ -281,8 +317,8 @@ namespace Shoofha.Tests
             var cache = new FakeRedisCache();
             var svc = BuildService(db, cache);
 
-            await svc.GetPageAsync(Request("P1", FixedCursor(77)));
-            await svc.GetPageAsync(Request("B", FixedCursor(77)));
+            await GetPage(svc, Request("P1", 77));
+            await GetPage(svc, Request("B", 77));
 
             var feedKeys = cache.Store.Keys.Where(k => k.StartsWith("feed:asm:")).ToList();
             Assert.Contains(feedKeys, k => k.Contains(":P1:"));
@@ -317,7 +353,7 @@ namespace Shoofha.Tests
 
             // limit 20: enough non-A candidates exist that the caps are satisfiable
             // without constraint relaxation (relaxation semantics are documented).
-            var page = await svc.GetPageAsync(Request("P1", FixedCursor(3), limit: 20));
+            var page = await GetPage(svc, Request("P1", 3, limit: 20));
             var storeSequence = page.Items
                 .Select(i => i.Reel?.StoreId ?? i.Product?.StoreId ?? i.Store?.Id)
                 .ToList();
@@ -342,7 +378,7 @@ namespace Shoofha.Tests
             using var db = await SeedWorld();
             var svc = BuildService(db);
 
-            var page = await svc.GetPageAsync(Request("P1", FixedCursor(21), limit: 20));
+            var page = await GetPage(svc, Request("P1", 21, limit: 20));
             var exploration = page.Items.Count(i => i.CandidateSource == "exploration");
 
             // 10% default ⇒ at least ⌊20×0.10⌋ exploration items when candidates exist.
@@ -357,7 +393,7 @@ namespace Shoofha.Tests
             options.Sources["exploration"] = new FeedSourceOptions { Enabled = false };
             var svc = BuildService(db, feedOptions: options);
 
-            var page = await svc.GetPageAsync(Request("P1", FixedCursor(21), limit: 50));
+            var page = await GetPage(svc, Request("P1", 21, limit: 50));
             Assert.DoesNotContain(page.Items, i => i.CandidateSource == "exploration");
         }
 
@@ -371,7 +407,7 @@ namespace Shoofha.Tests
             await db.SaveChangesAsync();
             var svc = BuildService(db);
 
-            var page = await svc.GetPageAsync(Request("P1", FixedCursor(13), limit: 50));
+            var page = await GetPage(svc, Request("P1", 13, limit: 50));
             var json = JsonSerializer.Serialize(page, new JsonSerializerOptions
             {
                 PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
@@ -433,7 +469,7 @@ namespace Shoofha.Tests
         // ---------------- Events ingest ----------------
 
         private static EventsController Events(ApplicationDbContext db, IAccountContext ctx)
-            => new(db, ctx, NullLogger<EventsController>.Instance);
+            => new(db, ctx, BuildVelocity(), NullLogger<EventsController>.Instance);
 
         private static ClientEventDto Impression(string eventId, string itemId = "rA1")
             => new()
@@ -528,7 +564,7 @@ namespace Shoofha.Tests
             Assert.True(await db.AccountContentFeedbacks.AnyAsync(f =>
                 f.AccountId == "P1" && f.ItemId == "rC1" && f.FeedbackType == "hidden"));
 
-            var page = await BuildService(db).GetPageAsync(Request("P1", FixedCursor(31), limit: 50));
+            var page = await GetPage(BuildService(db), Request("P1", 31, limit: 50));
             Assert.DoesNotContain("rC1", page.Items.Select(i => i.Id));
         }
 
@@ -538,7 +574,7 @@ namespace Shoofha.Tests
             using var db = await SeedWorld();
             var svc = BuildService(db);
 
-            var page = await svc.GetPageAsync(Request("P1", FixedCursor(51), limit: 10));
+            var page = await GetPage(svc, Request("P1", 51, limit: 10));
 
             var log = await db.FeedRequestLogs.SingleAsync();
             Assert.Equal(page.FeedRequestId, log.Id);

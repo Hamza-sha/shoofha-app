@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -75,6 +76,49 @@ namespace Shoofha.Tests
                 .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning))
                 .Options;
             return new ApplicationDbContext(options);
+        }
+    }
+
+    /// <summary>In-memory ITrendingBackend: exercises the REAL weighting/cap
+    /// logic in TrendingVelocityService without Redis.</summary>
+    public class InMemoryTrendingBackend : ITrendingBackend
+    {
+        public bool Available = true;
+        public bool IsAvailable => Available;
+
+        public readonly ConcurrentDictionary<string, ConcurrentDictionary<string, double>> Hashes = new();
+        public readonly ConcurrentDictionary<string, ConcurrentDictionary<string, double>> SortedSets = new();
+
+        public Task<double> IncrementActorAsync(string hashKey, string field, double delta, TimeSpan ttl)
+        {
+            var hash = Hashes.GetOrAdd(hashKey, _ => new ConcurrentDictionary<string, double>());
+            return Task.FromResult(hash.AddOrUpdate(field, delta, (_, v) => v + delta));
+        }
+
+        public Task IncrementScoreAsync(string sortedSetKey, string member, double delta, TimeSpan ttl)
+        {
+            var set = SortedSets.GetOrAdd(sortedSetKey, _ => new ConcurrentDictionary<string, double>());
+            set.AddOrUpdate(member, delta, (_, v) => v + delta);
+            return Task.CompletedTask;
+        }
+
+        public Task<System.Collections.Generic.IReadOnlyList<TrendingScore>> TopUnionAsync(
+            System.Collections.Generic.IReadOnlyList<string> sortedSetKeys, int take)
+        {
+            var merged = new System.Collections.Generic.Dictionary<string, double>();
+            foreach (var key in sortedSetKeys)
+            {
+                if (!SortedSets.TryGetValue(key, out var set)) continue;
+                foreach (var kv in set)
+                    merged[kv.Key] = merged.GetValueOrDefault(kv.Key) + kv.Value;
+            }
+            System.Collections.Generic.IReadOnlyList<TrendingScore> top = merged
+                .OrderByDescending(kv => kv.Value)
+                .ThenBy(kv => kv.Key, StringComparer.Ordinal)
+                .Take(take)
+                .Select(kv => new TrendingScore(kv.Key, kv.Value))
+                .ToList();
+            return Task.FromResult(top);
         }
     }
 
