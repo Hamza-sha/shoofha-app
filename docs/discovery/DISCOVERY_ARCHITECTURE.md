@@ -86,7 +86,48 @@ never the User. P1 hiding content never affects P2; same seed + different accoun
   until their surfaces migrate (documented limitation — legacy `/reels` endpoints
   still don't exist server-side).
 
-## 7. Performance instrumentation
+## 7. SD2A additions (2026-07-19)
+- **Signed cursors:** `FeedCursorProtector` — HMAC-signed v2 session tokens bound
+  to (account, surface, experiment) with a 900 s TTL; `FEED_CURSOR_EXPIRED`(410) /
+  `FEED_CURSOR_INVALID`(400); Flutter auto-refreshes once on 410. CURSOR_SEMANTICS.md.
+- **Canonical surfaces:** home_for_you / home_following (STRICT following-only) /
+  explore / nearby / products / stores, with per-surface source allowlists
+  (`Feed:SurfaceSources`); `home`/`reels` kept as compat aliases.
+- **Real /reels endpoints:** `ReelsController` (list/search/create/like/save/view,
+  legacy contract keys) — Flutter no longer calls routes that don't exist;
+  merchants can publish reels against .NET for the first time.
+- **Trending velocity:** Redis windowed, actor-capped weighted engagement
+  (TRENDING_VELOCITY_V1) feeding `TrendingCandidateSource`, DB-counter fallback.
+- **Retention enforcement:** daily `FeedDataRetentionJob` (Hangfire) — see
+  PRIVACY_AND_RETENTION.md.
+- **Event wiring completed:** follow/share/store-open/product-open/save/cart/
+  checkout/order (server-confirmed)/hide/not-interested (share-sheet actions with
+  optimistic removal)/notification_received (realtime tap) + full video lifecycle
+  (started/quartile progress/completed/replayed via the logger; app-background
+  pause; first-frame perf metric). notification_opened awaits a real
+  notifications list UI (documented gap).
+
+## 8. Candidate-source reality audit (SD2A, verified against code + runtime logs)
+Runtime counts from the dev dataset (5 stores/12 reels/6 products); every source
+pre-filters store `IsActive && VerificationStatus='approved'` (+ product
+active/stock) and takes ≤ `Feed:CandidateTakePerSource` (80).
+
+| Source | Tables (indexes) | Signals & base score | Runtime count (cold / personalized) | Quality |
+|---|---|---|---|---|
+| following | StoreFollows (`FollowerAccountId,StoreId` uq) → Reels (`StoreId,CreatedAt`), Products (`StoreId,…`) | ACTIVE-account follows; positional 0.5–1.0; `FOLLOWING`/`NEW_FROM_FOLLOWED_STORE` | 0 / 3 | **REAL** (empty without follows — never backfills) |
+| fresh | Reels/Products (`CreatedAt`) | recency only, by design; `FRESH` | 18 / 18 | **REAL** as a recency source — NOT personalized, and never claimed to be |
+| trending | Redis `trend:*` buckets → Reels hydration; DB counters fallback (`CreatedAt`) | actor-capped windowed velocity; `TRENDING` | 12 (DB fallback) / 1–12 (velocity as buckets fill) | **REAL** with velocity; **PARTIAL** on DB fallback (static popularity, no uniqueness) |
+| nearby | Stores (`Latitude/Longitude` scan + haversine) → Reels | request lat/lng only; 1−dist/radius; `NEARBY_STORE`/`TRENDING_NEARBY` | 0 / 0 | **EMPTY** in dev (no store coords, no client location) — REAL by design when both exist |
+| category_affinity | AccountSavedProducts+OrderItems+StoreFollows → Reels/Products (`Category`) | weighted account category history (saved 3/ordered 2/followed 1); `POPULAR_IN_CATEGORY`/`BASED_ON_SAVED_CATEGORY` | 0 / 3 | **REAL** (cold-start EMPTY) |
+| store_affinity | Orders(`BuyerAccountId,CreatedAt`)+saved+cart → store content | commercially-touched stores; `RECENTLY_ACTIVE_STORE` | 0 / n>0 with orders/saves | **REAL** (cold-start EMPTY); overlaps following when a followed store is also purchased-from — merge dedup + source priority resolve it |
+| commerce_intent | CartItems(`AccountId`)+AccountSavedProducts → Products (`Category`) minus owned | live cart/saved categories; `BASED_ON_CART` | 0 / n>0 with cart | **REAL** (cold-start EMPTY); semantic sibling of category_affinity restricted to in-stock products excluding owned |
+| exploration | Stores (recent 200, non-followed) + 1 reel each | session-seeded sample, deliberately non-personalized; `EXPLORE_NEW_STORE` | 17 / 17 | **REAL** as exploration (equal-chance policy is the feature) |
+
+No source is BLOCKED. Cold-start feeds are honestly fresh+trending+exploration —
+generic by necessity, labeled as such via reason codes, never sold as
+personalization.
+
+## 9. Performance instrumentation
 Server: `FeedRequestLogs` records per-page `DurationMs`, candidate/eligible/returned
 counts, cache hit, experiment — the before/after baseline for every future ranking
 change. Client: `feed_requested`, `feed_page_loaded` and `perf_metric`

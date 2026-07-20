@@ -80,6 +80,18 @@ the player fires its natural end event, whichever first, once per (session, item
 per loop; subsequent loops emit `video_replayed`. (Wiring the player to the logger
 is follow-up work — the taxonomy and ingest are live.)
 
+## Wiring status (SD2A)
+All taxonomy events are constructed EXCLUSIVELY by `FeedInteractionLogger`.
+Wired: feed_requested, feed_page_loaded, item_impression, item_visible_2s,
+video_started/progress(quartiles)/completed/replayed, item_opened, store_opened,
+product_opened, product_saved/unsaved, add_to_cart/remove_from_cart,
+checkout_started, order_created (logged only after the server returned the real
+order id), follow_created/removed, share_clicked, content_hidden/not_interested
+(share-sheet actions; flushed eagerly so the gate sees them next page),
+notification_received (realtime tap), perf_metric. Pending real UI:
+comments_opened (no reel comments UI), content_reported (report flow UI),
+notification_opened (notifications list is a static placeholder screen).
+
 ## Negative feedback → eligibility
 `content_hidden` / `content_reported` / `not_interested` additionally upsert an
 `AccountContentFeedback` row (unique per account+item+type). `hidden`/`reported`

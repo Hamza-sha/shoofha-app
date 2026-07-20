@@ -27,7 +27,9 @@ All knobs bind from configuration with safe code defaults (`FeedOptions`):
   record (join events↔variant), NOT the source of truth; the hash is. Unique
   `(AccountId, ExperimentKey)`.
 - `experiment_id` (`"feed_ranking_v1:control"`) rides on every feed response and
-  is echoed on events.
+  is echoed on events. Since SD2A it is also SIGNED INTO the feed cursor: a
+  variant change ends the pagination session (`FEED_CURSOR_EXPIRED`) instead of
+  silently continuing another experiment's assembly.
 - **The client cannot assign itself:** no assignment inputs exist in any API; the
   variant is computed server-side only.
 - SD1 registers one experiment key: `feed_ranking_v1` (default: disabled).

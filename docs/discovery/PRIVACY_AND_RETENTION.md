@@ -24,7 +24,15 @@ Events exist to (1) rank/diversify the feed, (2) measure the funnel and
 performance, (3) analyze experiments. They must not be repurposed (ad targeting,
 credit decisions, …) without an explicit product/privacy decision recorded here.
 
-## Retention windows (policy — enforcement job is follow-up)
+## Retention windows (ENFORCED since SD2A — `Infrastructure/Jobs/FeedDataRetentionJob.cs`)
+Hangfire recurring job `feed-data-retention` (daily 04:00). Config
+`Retention:Feed:*` (EventsDays 180 / RequestLogsDays 90 / AssignmentsDays 90 /
+BatchSize 500 / DryRun). Bounded batches, one short SaveChanges each (no long
+transactions), idempotent, safe retry; reports COUNTS only. Deleted accounts:
+feedback/assignments/request-logs purged, events tombstoned
+(`AccountId`/`UserId` → "deleted", session cleared). Tests cover cutoff
+boundaries, dry-run, batching, tombstoning and idempotency.
+
 | Data | Window | Then |
 |---|---|---|
 | `FeedInteractionEvents` | 180 days | delete (aggregates may be kept anonymized) |

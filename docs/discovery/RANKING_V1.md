@@ -13,7 +13,7 @@ score)** → scorer → diversity reranker → page slice.
 |---|---|---|
 | `following` | recent reels/products of followed stores | `FOLLOWING`, `NEW_FROM_FOLLOWED_STORE` (<48 h) |
 | `fresh` | newest content in `Feed:FreshWindowDays` (14) | `FRESH` |
-| `trending` | engagement-velocity reels (likes×3+views, windowed) | `TRENDING` |
+| `trending` | Redis time-window velocity (TRENDING_VELOCITY_V1: unique-actor-capped weighted engagement, 1h→24h cascade), falling back to static DB counters (likes×3+views) when Redis is cold/down | `TRENDING` |
 | `nearby` | stores + reels within `Feed:NearbyRadiusKm` (25) of client location | `NEARBY_STORE`, `TRENDING_NEARBY` |
 | `category_affinity` | content in the account's top categories (saved 3 / ordered 2 / followed 1, normalized) | `POPULAR_IN_CATEGORY`, `BASED_ON_SAVED_CATEGORY` |
 | `store_affinity` | recent content of stores the account bought/saved/carted from | `RECENTLY_ACTIVE_STORE` |

@@ -8,8 +8,8 @@ using the public stores/products endpoints).
 ## Request (query string, snake_case)
 | Param | Type | Notes |
 |---|---|---|
-| `surface` | string | `home` \| `explore` \| `reels` \| `nearby` (default `home`; else 400 `FEED_SURFACE_INVALID`) |
-| `cursor` | string | opaque; omit for a fresh session |
+| `surface` | string | canonical: `home_for_you` \| `home_following` \| `explore` \| `nearby` \| `products` \| `stores` (default `home_for_you`). Legacy aliases `home`/`reels` map to `home_for_you`. Unknown ⇒ 400 `FEED_SURFACE_INVALID`. Per-surface source allowlists: `Feed:SurfaceSources` (home_following is STRICT following-only; products/stores force their item type). |
+| `cursor` | string | opaque **signed v2 session token** — see CURSOR_SEMANTICS.md. Omit for a fresh session. Tampered/foreign ⇒ 400 `FEED_CURSOR_INVALID`; TTL/experiment-change/version ⇒ 410 `FEED_CURSOR_EXPIRED` (client refreshes). |
 | `limit` | int | clamped 1..50; default `Feed:DefaultPageSize` (20) |
 | `locale` | string | reserved (not used in SD1) |
 | `lat`, `lng` | double | optional; validated ranges else 400 `FEED_LOCATION_INVALID` |
@@ -55,7 +55,14 @@ verification documents, fraud/integrity internals, secrets. Enforced by typed
 DTOs (`Application/DTOs/FeedDtos.cs`) + a test that scans the serialized
 response for forbidden keys.
 
-## Cursor & ordering semantics
+## Anonymous discovery policy (explicit)
+Guests never get `/feed` (it is account-scoped by definition). Public browsing
+uses the public chronological endpoints: `GET /api/v1/reels` (now real —
+`ReelsController`, legacy `reels/total/page/per_page` contract, literal `search`
+text match, `following_only` requires an account), `GET /stores`, `GET /products`.
+Signed-in surfaces require JWT + `[RequireAccountContext]`.
+
+## Cursor & ordering semantics (summary — full spec in CURSOR_SEMANTICS.md)
 - Cursor encodes `(version, session_seed, offset)` — base64url JSON, ≤256 chars,
   server-validated. Corrupt/foreign cursors silently start a fresh session (never
   an error, never another account's data — the cursor carries no identity).
