@@ -150,6 +150,143 @@ class FeedInteractionLogger {
   }) =>
       _enqueue(_itemEvent('store_opened', item, surface, feedRequestId, experimentId));
 
+  /// Generic taxonomy event. Prefer the semantic wrappers; this is the single
+  /// funnel they all share (the UI never builds raw maps).
+  void logEvent(
+    String eventType, {
+    String? surface,
+    String? itemId,
+    String? itemType,
+    String? storeId,
+    int? position,
+    String? candidateSource,
+    String? reasonCode,
+    String? feedRequestId,
+    String? experimentId,
+    int? watchTimeMs,
+  }) =>
+      _enqueue({
+        'event_type': eventType,
+        'surface': surface,
+        'item_id': itemId,
+        'item_type': itemType,
+        'store_id': storeId,
+        'position': position,
+        'candidate_source': candidateSource,
+        'reason_code': reasonCode,
+        'feed_request_id': feedRequestId,
+        'experiment_id': experimentId,
+        'watch_time_ms': watchTimeMs,
+      });
+
+  // ---- commerce ----
+  void logProductOpened(String productId, {String? storeId, String surface = 'products'}) =>
+      logEvent('product_opened', itemId: productId, itemType: 'product', storeId: storeId, surface: surface);
+  void logProductSaved(String productId, {bool saved = true, String? storeId, String? surface}) =>
+      logEvent(saved ? 'product_saved' : 'product_unsaved',
+          itemId: productId, itemType: 'product', storeId: storeId, surface: surface);
+  void logCartChanged(String productId, {required bool added, String? storeId, String? surface}) =>
+      logEvent(added ? 'add_to_cart' : 'remove_from_cart',
+          itemId: productId, itemType: 'product', storeId: storeId, surface: surface);
+  void logCheckoutStarted({String? surface}) => logEvent('checkout_started', surface: surface);
+
+  /// Server-confirmed: call ONLY after the backend returned the real order id.
+  void logOrderCreated(String orderId, {String? storeId}) =>
+      logEvent('order_created', itemId: orderId, storeId: storeId, surface: 'checkout');
+
+  // ---- social ----
+  void logFollowChanged(String storeId, {required bool followed, String? surface}) =>
+      logEvent(followed ? 'follow_created' : 'follow_removed',
+          itemId: storeId, itemType: 'store', storeId: storeId, surface: surface);
+  void logShareClicked({String? itemId, String? itemType, String? storeId, String? surface}) =>
+      logEvent('share_clicked', itemId: itemId, itemType: itemType, storeId: storeId, surface: surface);
+  void logCommentsOpened({String? itemId, String? itemType, String? storeId, String? surface}) =>
+      logEvent('comments_opened', itemId: itemId, itemType: itemType, storeId: storeId, surface: surface);
+
+  // ---- negative feedback (also drives the server eligibility gate) ----
+  void logNegativeFeedback(
+    String eventType, {
+    required DiscoveryFeedItem item,
+    required String surface,
+    String? reasonCode,
+    String? feedRequestId,
+    String? experimentId,
+  }) {
+    assert(eventType == 'content_hidden' ||
+        eventType == 'content_reported' ||
+        eventType == 'not_interested');
+    final event = _itemEvent(eventType, item, surface, feedRequestId, experimentId);
+    if (reasonCode != null) event['reason_code'] = reasonCode;
+    _enqueue(event);
+    // The gate must see it before the next feed page — flush eagerly.
+    unawaited(flush());
+  }
+
+  // ---- notifications ----
+  void logNotificationReceived(String notificationId) =>
+      logEvent('notification_received', itemId: notificationId, surface: 'notifications');
+  void logNotificationOpened(String notificationId) =>
+      logEvent('notification_opened', itemId: notificationId, surface: 'notifications');
+
+  // ---- video (rate-limited) ----
+  static const List<double> _progressQuartiles = [0.25, 0.5, 0.75];
+  final Map<String, Set<int>> _sentQuartiles = {};
+  final Map<String, bool> _videoCompleted = {};
+
+  void logVideoStarted(DiscoveryFeedItem item,
+          {required String surface, String? feedRequestId, String? experimentId}) =>
+      _enqueue(_itemEvent('video_started', item, surface, feedRequestId, experimentId));
+
+  /// Emits video_progress ONLY when a new quartile (25/50/75%) is crossed and
+  /// video_completed once per loop at ≥95% (or player end). Loops after a
+  /// completion emit video_replayed and re-arm the quartiles.
+  void logVideoProgress(
+    DiscoveryFeedItem item, {
+    required String surface,
+    required int positionMs,
+    required int durationMs,
+    String? feedRequestId,
+    String? experimentId,
+  }) {
+    if (durationMs <= 0) return;
+    final key = '$_sessionId|${item.dedupeKey}';
+    final fraction = positionMs / durationMs;
+
+    final sent = _sentQuartiles.putIfAbsent(key, () => <int>{});
+    for (var q = 0; q < _progressQuartiles.length; q++) {
+      if (fraction >= _progressQuartiles[q] && sent.add(q)) {
+        final event =
+            _itemEvent('video_progress', item, surface, feedRequestId, experimentId);
+        event['watch_time_ms'] = positionMs;
+        _enqueue(event);
+      }
+    }
+
+    if (fraction >= 0.95 && (_videoCompleted[key] != true)) {
+      _videoCompleted[key] = true;
+      final event =
+          _itemEvent('video_completed', item, surface, feedRequestId, experimentId);
+      event['watch_time_ms'] = positionMs;
+      _enqueue(event);
+    }
+
+    // Loop restarted after completion → replay + fresh quartiles.
+    if (fraction < 0.05 && _videoCompleted[key] == true) {
+      _videoCompleted[key] = false;
+      sent.clear();
+      _enqueue(_itemEvent('video_replayed', item, surface, feedRequestId, experimentId));
+    }
+  }
+
+  // ---- client performance samples ----
+  void logPerfMetric(String metricName, double value, {String? surface}) =>
+      _enqueue({
+        'event_type': 'perf_metric',
+        'surface': surface,
+        'metric_name': metricName,
+        'metric_value': value,
+      });
+
   Map<String, dynamic> _itemEvent(
     String type,
     DiscoveryFeedItem item,

@@ -18,6 +18,10 @@ class RealtimeService {
   static final _eventController = StreamController<RealtimeMessageEvent>.broadcast();
   static Stream<RealtimeMessageEvent> get events => _eventController.stream;
 
+  /// Optional tap for cross-cutting concerns (telemetry). Set once at app
+  /// startup; receives every hub invocation (eventName, payload).
+  static void Function(String eventName, Map<String, dynamic> payload)? onEvent;
+
   static bool get isConnected => _channel != null;
 
   /// Connect to .NET SignalR / ChatHub scoped to active account_id
@@ -73,6 +77,9 @@ class RealtimeService {
               eventName: target,
               payload: payload,
             ));
+            try {
+              onEvent?.call(target, payload);
+            } catch (_) {}
           }
         }
       } catch (_) {}

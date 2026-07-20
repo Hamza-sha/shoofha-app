@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shoofha/core/api/reel_api.dart';
 import 'package:shoofha/core/api/store_api.dart';
+import 'package:shoofha/features/feed/application/feed_interaction_logger.dart';
 
 class ReactionsState {
   final Set<String> likedReelIds;
@@ -36,12 +37,16 @@ class ReactionsState {
 }
 
 class ReactionsController extends StateNotifier<ReactionsState> {
-  ReactionsController() : super(const ReactionsState()) {
+  ReactionsController({FeedInteractionLogger? logger})
+      : _logger = logger,
+        super(const ReactionsState()) {
     // Hydrate followed-store IDs from the backend on construction so the
     // favorites tab + the home feed's "following" filter both reflect what's
     // actually persisted server-side, not just what was tapped this session.
     refreshFollowedFromBackend();
   }
+
+  final FeedInteractionLogger? _logger;
 
   /// Re-fetch followed store IDs from the backend. Called on init and after
   /// login. Failures are non-fatal — we keep whatever local state we had.
@@ -160,12 +165,14 @@ class ReactionsController extends StateNotifier<ReactionsState> {
 
   void toggleWishlistProduct(String productId) {
     final next = {...state.wishlistProductIds};
-    if (next.contains(productId)) {
-      next.remove(productId);
-    } else {
+    final saved = !next.contains(productId);
+    if (saved) {
       next.add(productId);
+    } else {
+      next.remove(productId);
     }
     state = state.copyWith(wishlistProductIds: next);
+    _logger?.logProductSaved(productId, saved: saved);
   }
 
   // ===== Aliases (حتى ما ينكسر أي كود قديم) =====
@@ -180,5 +187,5 @@ class ReactionsController extends StateNotifier<ReactionsState> {
 
 final reactionsControllerProvider =
     StateNotifierProvider<ReactionsController, ReactionsState>(
-      (ref) => ReactionsController(),
+      (ref) => ReactionsController(logger: ref.watch(feedInteractionLoggerProvider)),
     );

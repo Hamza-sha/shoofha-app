@@ -12,6 +12,7 @@ import 'package:shoofha/core/widgets/micro_celebrations.dart';
 import 'package:shoofha/features/auth/application/auth_notifier.dart';
 import 'package:shoofha/features/feed/application/discovery_feed_controller.dart';
 import 'package:shoofha/features/feed/application/feed_controller.dart';
+import 'package:shoofha/features/feed/application/feed_interaction_logger.dart';
 import 'package:shoofha/features/feed/application/feed_state.dart';
 
 import 'package:shoofha/core/services/deep_link_service.dart';
@@ -88,6 +89,43 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _isFollowingStore(String storeId) =>
       ref.watch(feedControllerProvider).followingStoreIds.contains(storeId);
 
+  // SD2A telemetry plumbing: handlers below route through the central
+  // FeedInteractionLogger — no widget builds raw events.
+  String get _activeDiscoverySurface =>
+      ref.read(feedControllerProvider).mode == FeedMode.following
+          ? 'home_following'
+          : 'home_for_you';
+
+  FeedInteractionLogger get _logger => ref.read(feedInteractionLoggerProvider);
+
+  Future<void> _submitNegativeFeedback(
+      FeedReel reel, String eventType, BuildContext context) async {
+    final surface = _activeDiscoverySurface;
+    final st = ref.read(discoveryFeedProvider(surface));
+    final notifier = ref.read(discoveryFeedProvider(surface).notifier);
+    final item = notifier.itemById(reel.id);
+    if (item == null) return;
+
+    _logger.logNegativeFeedback(
+      eventType,
+      item: item,
+      surface: surface,
+      feedRequestId: st.feedRequestId,
+      experimentId: st.experimentId,
+    );
+    notifier.removeItemLocally(reel.id);
+    if (context.mounted) {
+      PremiumSnackBar.show(
+        context,
+        message: eventType == 'not_interested'
+            ? 'حسناً، سنعرض لك محتوى أقل من هذا النوع'
+            : 'تم إخفاء المحتوى',
+        type: SnackBarType.info,
+        duration: const Duration(milliseconds: 1200),
+      );
+    }
+  }
+
   Future<void> _toggleLike(FeedReel reel, BuildContext context) async {
     final allowed = await requireLogin(context);
     if (!allowed) return;
@@ -125,6 +163,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       next.add(reel.storeId);
     }
     ref.read(feedControllerProvider.notifier).setFollowingStores(next);
+    _logger.logFollowChanged(reel.storeId,
+        followed: !isFollowing, surface: _activeDiscoverySurface);
 
     if (!isFollowing) {
       CelebrationController.onFollow(context);
@@ -139,10 +179,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   void _openStore(FeedReel reel, BuildContext context) {
+    final surface = _activeDiscoverySurface;
+    final st = ref.read(discoveryFeedProvider(surface));
+    final item = ref.read(discoveryFeedProvider(surface).notifier).itemById(reel.id);
+    if (item != null) {
+      _logger.logStoreOpened(
+        item: item,
+        surface: surface,
+        feedRequestId: st.feedRequestId,
+        experimentId: st.experimentId,
+      );
+    }
     context.pushNamed('store', pathParameters: {'id': reel.storeId});
   }
 
   void _openShareSheet(BuildContext context, FeedReel reel) {
+    _logger.logShareClicked(
+      itemId: reel.id,
+      itemType: 'reel',
+      storeId: reel.storeId,
+      surface: _activeDiscoverySurface,
+    );
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final h = Responsive.height(context);
@@ -247,6 +304,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ],
               ),
+              SizedBox(height: h * 0.015),
+              // Negative-feedback controls (SD2A): feed the server eligibility
+              // gate — hidden content never returns to this account's feed.
+              Row(
+                children: [
+                  Expanded(
+                    child: _ShareAction(
+                      label: 'غير مهتم',
+                      icon: Icons.thumb_down_off_alt_outlined,
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        _submitNegativeFeedback(reel, 'not_interested', context);
+                      },
+                    ),
+                  ),
+                  SizedBox(width: w * 0.03),
+                  Expanded(
+                    child: _ShareAction(
+                      label: 'إخفاء المحتوى',
+                      icon: Icons.visibility_off_outlined,
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        _submitNegativeFeedback(reel, 'content_hidden', context);
+                      },
+                    ),
+                  ),
+                ],
+              ),
               SizedBox(height: h * 0.01),
             ],
           ),
@@ -263,14 +348,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final paddingBottom = h * 0.072 + MediaQuery.paddingOf(context).bottom;
 
     final feedState = ref.watch(feedControllerProvider);
-    // SD1: "For You" is served by the account-scoped discovery feed
-    // (GET /feed). Following/search remain on the legacy controller until
-    // their surfaces are migrated. Switching accounts rebuilds the
-    // discovery provider (it watches the active account id) — no stale
-    // feed can flash.
-    final discovery = ref.watch(discoveryFeedProvider('home'));
+    // SD2A: "For You" AND "Following" are served by the account-scoped
+    // discovery feed (GET /feed, surfaces home_for_you / home_following —
+    // the following surface is server-restricted to followed-store content).
+    // Search stays on the literal /reels search endpoint: search is search.
+    // Switching accounts rebuilds the discovery provider (it watches the
+    // active account id) — no stale feed can flash.
+    final discoverySurface = feedState.mode == FeedMode.following
+        ? 'home_following'
+        : 'home_for_you';
+    final discovery = ref.watch(discoveryFeedProvider(discoverySurface));
     final useDiscovery =
-        feedState.mode == FeedMode.forYou && discovery.accountId != null;
+        feedState.mode != FeedMode.search && discovery.accountId != null;
     final reels = useDiscovery ? discovery.reels : feedState.reels;
     final isFirstLoading =
         useDiscovery ? discovery.isLoading : feedState.isLoading;
@@ -352,8 +441,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         }
 
                         if (useDiscovery) {
-                          final notifier =
-                              ref.read(discoveryFeedProvider('home').notifier);
+                          final notifier = ref.read(
+                              discoveryFeedProvider(discoverySurface).notifier);
                           // Impression/visibility telemetry lives in the
                           // logger — the UI never builds events itself.
                           notifier.onActiveIndexChanged(index);
@@ -390,6 +479,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           onOpenStore: () => _openStore(reel, context),
                           formatLikes: _formatLikes,
                           isPlayActive: isPlayActive,
+                          onVideoEvent: useDiscovery
+                              ? (type, {positionMs, durationMs}) => ref
+                                  .read(discoveryFeedProvider(discoverySurface)
+                                      .notifier)
+                                  .onVideoEvent(reel.id, type,
+                                      positionMs: positionMs,
+                                      durationMs: durationMs)
+                              : null,
                         );
                       },
                     );

@@ -9,6 +9,7 @@ import 'package:shoofha/core/theme/app_colors.dart';
 import 'package:shoofha/core/widgets/premium_dialog.dart';
 import 'package:shoofha/core/widgets/premium_snackbar.dart';
 import 'package:shoofha/features/cart/application/cart_controller.dart';
+import 'package:shoofha/features/feed/application/feed_interaction_logger.dart';
 import 'package:shoofha/features/main_shell/presentation/main_shell.dart';
 import 'package:shoofha/features/store/domain/store_models.dart';
 import 'package:shoofha/features/commerce/presentation/screens/order_success_screen.dart';
@@ -63,6 +64,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
   @override
   void initState() {
     super.initState();
+    // Funnel milestone: the user entered checkout (EVENT_TAXONOMY_V1).
+    ref.read(feedInteractionLoggerProvider).logCheckoutStarted(surface: 'checkout');
 
     _bodyController = AnimationController(
       vsync: this,
@@ -288,6 +291,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
         final orderId = (res['order_number'] ?? _generateOrderId()).toString();
         placedOrderIds.add(orderId);
         placedTotal += (res['total'] as num?)?.toDouble() ?? 0.0;
+
+        // Server-confirmed order_created: logged only after the backend
+        // returned the real order — never a client-invented success.
+        final serverOrderId = res['id']?.toString();
+        if (serverOrderId != null && serverOrderId.isNotEmpty) {
+          ref.read(feedInteractionLoggerProvider)
+              .logOrderCreated(serverOrderId, storeId: storeId);
+        }
 
         // Clear only this store's items from the cart so a retry picks up
         // where we left off without duplicating.

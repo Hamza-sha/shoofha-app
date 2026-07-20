@@ -58,7 +58,19 @@ class ActiveAccountNotifier extends StateNotifier<ActiveAccountState> {
   final Ref ref;
   static const _storage = FlutterSecureStorage();
 
-  ActiveAccountNotifier(this.ref) : super(const ActiveAccountState());
+  ActiveAccountNotifier(this.ref) : super(const ActiveAccountState()) {
+    // Telemetry tap: notification_received flows through the central logger
+    // (EVENT_TAXONOMY_V1) for every realtime notification, whatever screen
+    // is open. Registered once — survives account switches.
+    RealtimeService.onEvent = (eventName, payload) {
+      if (eventName == 'notification.created') {
+        final id = payload['id']?.toString();
+        if (id != null && id.isNotEmpty) {
+          ref.read(feedInteractionLoggerProvider).logNotificationReceived(id);
+        }
+      }
+    };
+  }
 
   /// Restores active account from storage and synchronizes with server truth
   Future<void> restoreAndFetch() async {

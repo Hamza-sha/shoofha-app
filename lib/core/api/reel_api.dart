@@ -35,6 +35,8 @@ class ReelApi {
     return ApiClient.get('/reels/for-you', queryParams: params, auth: false);
   }
 
+  @Deprecated('No backend route. Trending discovery lives in GET /feed '
+      '(surface=explore) — see docs/discovery/FEED_API_CONTRACT.md.')
   static Future<List<dynamic>> trendingReels() async {
     final result = await ApiClient.get('/reels/trending', auth: false);
     return result['data'] as List<dynamic>;
@@ -76,6 +78,8 @@ class ReelApi {
     );
   }
 
+  @Deprecated('No backend route. Tag clicks are item_opened events — use '
+      'FeedInteractionLogger (POST /events).')
   static Future<void> clickReelTag(String reelId) async {
     await ApiClient.post('/reels/$reelId/click', auth: true);
   }

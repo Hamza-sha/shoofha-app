@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:shoofha/core/api/api_client.dart' show ApiException;
 import 'package:shoofha/features/feed/application/discovery_feed_controller.dart';
 import 'package:shoofha/features/feed/application/feed_interaction_logger.dart';
 import 'package:shoofha/features/feed/domain/discovery_feed_models.dart';
@@ -134,6 +135,31 @@ void main() {
       expect(controller.state.items, isEmpty);
     });
 
+    test('expired cursor (410) recovers with ONE full refresh, never mixing',
+        () async {
+      var calls = 0;
+      final controller = buildController(({required surface, cursor, limit = 15}) async {
+        calls++;
+        if (calls == 1) {
+          return pageJson([reelItemJson('r1')], nextCursor: 'c1', hasMore: true);
+        }
+        if (calls == 2) {
+          throw const ApiException(410, 'انتهت صلاحية جلسة التصفح');
+        }
+        // Recovery must be a FRESH session (no cursor), not a retried append.
+        expect(cursor, isNull);
+        return pageJson([reelItemJson('r9')], hasMore: false, rid: 'req2');
+      });
+
+      await controller.loadFirstPage();
+      await controller.loadMore();
+
+      expect(calls, 3);
+      expect(controller.state.items.map((i) => i.id), ['r9']);
+      expect(controller.state.error, isNull);
+      expect(controller.state.feedRequestId, 'req2');
+    });
+
     test('load failure keeps existing items and surfaces error', () async {
       var call = 0;
       final controller = buildController(({required surface, cursor, limit = 15}) async {
@@ -216,6 +242,59 @@ void main() {
           .map((e) => e['item_id'])
           .toList();
       expect(visibleIds, ['r2']);
+    });
+
+    test('video progress: quartiles once, completion once, replay re-arms', () {
+      final sent = <Map<String, dynamic>>[];
+      final logger = FeedInteractionLogger(
+        sender: (events) async {
+          sent.addAll(events);
+          return {};
+        },
+        canSend: () => true,
+      );
+      final item = DiscoveryFeedItem.fromJson(reelItemJson('r1'));
+      void pos(int ms) => logger.logVideoProgress(item,
+          surface: 'home_for_you', positionMs: ms, durationMs: 10000);
+
+      fakeAsync((async) {
+        pos(1000); // below first quartile — nothing
+        pos(2600); // 25%
+        pos(2700); // still 25% — deduped
+        pos(5100); // 50%
+        pos(7600); // 75%
+        pos(9600); // ≥95% — completed
+        pos(100); //  loop restart — replayed, quartiles re-armed
+        pos(2600); // 25% again after replay
+        logger.flush();
+        async.flushMicrotasks();
+      });
+
+      final types = sent.map((e) => e['event_type']).toList();
+      expect(types.where((t) => t == 'video_progress'), hasLength(4));
+      expect(types.where((t) => t == 'video_completed'), hasLength(1));
+      expect(types.where((t) => t == 'video_replayed'), hasLength(1));
+    });
+
+    test('negative feedback flushes eagerly (gate must see it next page)',
+        () async {
+      final batches = <List<Map<String, dynamic>>>[];
+      final logger = FeedInteractionLogger(
+        sender: (events) async {
+          batches.add(events);
+          return {};
+        },
+        canSend: () => true,
+      );
+      final item = DiscoveryFeedItem.fromJson(reelItemJson('r1'));
+
+      logger.logNegativeFeedback('content_hidden',
+          item: item, surface: 'home_for_you');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(batches, hasLength(1));
+      expect(batches.single.single['event_type'], 'content_hidden');
+      expect(batches.single.single['item_id'], 'r1');
     });
 
     test('account switch flushes, clears the queue and rotates the session',

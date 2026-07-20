@@ -6,6 +6,7 @@ import 'dart:ui';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shoofha/core/api/cart_api.dart';
+import 'package:shoofha/features/feed/application/feed_interaction_logger.dart';
 import 'package:shoofha/features/store/domain/store_models.dart';
 
 /// SharedPreferences key holding a JSON-serialized list of cart items,
@@ -91,12 +92,16 @@ class CartState {
 }
 
 class CartController extends StateNotifier<CartState> {
-  CartController() : super(const CartState()) {
+  CartController({FeedInteractionLogger? logger})
+      : _logger = logger,
+        super(const CartState()) {
     // Rehydrate the last persisted cart on construction. This is fire-and-
     // forget: the UI can read an empty cart immediately and the persisted
     // items appear a moment later when the SharedPreferences read resolves.
     _restore();
   }
+
+  final FeedInteractionLogger? _logger;
 
   // ----- Persistence -----
 
@@ -173,7 +178,8 @@ class CartController extends StateNotifier<CartState> {
       state = CartState(items: newItems);
     }
     _persist();
-    
+    _logger?.logCartChanged(product.id, added: true, storeId: product.storeId);
+
     // Background sync
     CartApi.addItem(productId: product.id, quantity: quantity).catchError((_) => <String, dynamic>{});
   }
@@ -184,6 +190,7 @@ class CartController extends StateNotifier<CartState> {
       items: state.items.where((i) => i.product.id != productId).toList(),
     );
     _persist();
+    _logger?.logCartChanged(productId, added: false);
 
     // The backend uses item_id, but our UI uses product_id. 
     // To keep it simple, we re-sync the entire cart state to the server in the background
@@ -262,5 +269,5 @@ class CartController extends StateNotifier<CartState> {
 }
 
 final cartControllerProvider = StateNotifierProvider<CartController, CartState>(
-  (ref) => CartController(),
+  (ref) => CartController(logger: ref.watch(feedInteractionLoggerProvider)),
 );

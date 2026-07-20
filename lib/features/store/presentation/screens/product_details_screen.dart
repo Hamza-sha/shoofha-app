@@ -15,6 +15,7 @@ import 'package:shoofha/features/social/application/reactions_controller.dart';
 import 'package:shoofha/core/services/deep_link_service.dart';
 import 'package:shoofha/core/localization/app_localizations.dart';
 import 'package:shoofha/core/utils/currency_formatter.dart';
+import 'package:shoofha/features/feed/application/feed_interaction_logger.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class ProductDetailsScreen extends ConsumerStatefulWidget {
@@ -47,6 +48,7 @@ class _ProductDetailsScreenState extends ConsumerState<ProductDetailsScreen> {
   @override
   void initState() {
     super.initState();
+    ref.read(feedInteractionLoggerProvider).logProductOpened(widget.productId);
     _loadProduct();
   }
 

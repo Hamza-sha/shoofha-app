@@ -109,15 +109,16 @@ class DiscoveryFeedController extends StateNotifier<DiscoveryFeedState> {
         surface: surface,
         cursor: cursor,
         limit: limit,
-        // Home renders the vertical reels pager; other item types belong to
-        // their own surfaces (explore/nearby) in later checkpoints.
-        contentTypes: surface == 'home' ? 'reel' : null,
+        // Home surfaces (home_for_you / home_following) render the vertical
+        // reels pager; other surfaces carry their own item-type mix.
+        contentTypes: surface.startsWith('home') ? 'reel' : null,
       );
 
   final FeedInteractionLogger _logger;
   final FeedPageFetcher _fetcher;
   final int _pageSize;
   bool _inFlight = false;
+  bool _recoveringExpiredCursor = false;
 
   Future<void> loadFirstPage() => _load(reset: true);
 
@@ -182,6 +183,22 @@ class DiscoveryFeedController extends StateNotifier<DiscoveryFeedState> {
       );
     } catch (e) {
       stopwatch.stop();
+      // FEED_CURSOR_EXPIRED (410): the server ended this pagination session
+      // (TTL or experiment change). Recover ONCE with a full refresh — two
+      // assemblies must never be mixed, so appending is not an option.
+      if (e is ApiException &&
+          e.statusCode == 410 &&
+          !reset &&
+          !_recoveringExpiredCursor) {
+        _recoveringExpiredCursor = true;
+        _inFlight = false;
+        try {
+          await _load(reset: true);
+        } finally {
+          _recoveringExpiredCursor = false;
+        }
+        return;
+      }
       debugPrint('[DiscoveryFeedController] load failed: $e');
       state = state.copyWith(
         isLoading: false,
@@ -210,7 +227,52 @@ class DiscoveryFeedController extends StateNotifier<DiscoveryFeedState> {
     }
     return null;
   }
+
+  /// Optimistic removal after hide/report/not-interested. The server gate
+  /// (AccountContentFeedback) makes it permanent; no rollback is needed —
+  /// the event queue retries idempotently until the backend has it.
+  void removeItemLocally(String id) {
+    final items = state.items.where((i) => i.id != id).toList();
+    state = state.copyWith(
+      items: items,
+      reels: [
+        for (final i in items)
+          if (i.reel != null) i.reel!.toFeedReel(),
+      ],
+    );
+  }
+
+  /// Routes FeedReelCard video callbacks into the logger with full item
+  /// context (the widget never talks to the logger directly).
+  void onVideoEvent(String itemId, String type, {int? positionMs, int? durationMs}) {
+    final item = itemById(itemId);
+    if (item == null) return;
+    switch (type) {
+      case 'video_started':
+        _logger.logVideoStarted(item,
+            surface: state.surface,
+            feedRequestId: state.feedRequestId,
+            experimentId: state.experimentId);
+        break;
+      case 'video_position':
+        _logger.logVideoProgress(item,
+            surface: state.surface,
+            positionMs: positionMs ?? 0,
+            durationMs: durationMs ?? 0,
+            feedRequestId: state.feedRequestId,
+            experimentId: state.experimentId);
+        break;
+      case 'video_first_frame':
+        _logger.logPerfMetric('video_first_frame', (positionMs ?? 0).toDouble(),
+            surface: state.surface);
+        break;
+    }
+  }
 }
+
+/// How many upcoming reel videos the home pager pre-caches (bounded policy —
+/// full files are never mass-prefetched).
+const int feedVideoPrefetchCount = 3;
 
 /// Family keyed by surface; the ACTIVE account id is a watched dependency,
 /// so an account switch rebuilds state from scratch (no stale flash).

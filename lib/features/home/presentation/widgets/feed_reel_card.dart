@@ -25,6 +25,12 @@ class FeedReelCard extends ConsumerStatefulWidget {
   final String Function(int) formatLikes;
   final bool isPlayActive;
 
+  /// Video lifecycle sink (SD2A). Types: video_started, video_position
+  /// (positionMs+durationMs, ~1/s — quartile/completion logic lives in
+  /// FeedInteractionLogger), video_first_frame (positionMs = init→frame ms).
+  final void Function(String type, {int? positionMs, int? durationMs})?
+      onVideoEvent;
+
   const FeedReelCard({
     super.key,
     required this.reel,
@@ -40,6 +46,7 @@ class FeedReelCard extends ConsumerStatefulWidget {
     required this.onOpenStore,
     required this.formatLikes,
     this.isPlayActive = true,
+    this.onVideoEvent,
   });
 
   @override
@@ -47,7 +54,22 @@ class FeedReelCard extends ConsumerStatefulWidget {
 }
 
 class _FeedReelCardState extends ConsumerState<FeedReelCard>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Backgrounded app must never keep playing feed video.
+    if (!_videoReady || _videoController == null) return;
+    try {
+      if (state == AppLifecycleState.paused ||
+          state == AppLifecycleState.inactive ||
+          state == AppLifecycleState.hidden) {
+        _actualController.pause();
+      } else if (state == AppLifecycleState.resumed && widget.isPlayActive) {
+        _actualController.play();
+      }
+    } catch (_) {}
+  }
+
   late final AnimationController _contentController;
   late final Animation<double> _contentOpacity;
   late final Animation<Offset> _contentSlide;
@@ -85,6 +107,8 @@ class _FeedReelCardState extends ConsumerState<FeedReelCard>
   Timer? _flashDealTimer;
   int _flashSecondsRemaining = 0;
 
+  DateTime _lastVideoEventEmit = DateTime.fromMillisecondsSinceEpoch(0);
+
   void _onVideoProgress() {
     if (!mounted) return;
     final controller = _actualController;
@@ -94,6 +118,17 @@ class _FeedReelCardState extends ConsumerState<FeedReelCard>
         setState(() {
           _currentSeconds = pos;
         });
+      }
+
+      // Telemetry sink, throttled to ~1/s. Quartile dedup + completion
+      // detection are the logger's job, not the widget's.
+      final now = DateTime.now();
+      if (widget.onVideoEvent != null &&
+          now.difference(_lastVideoEventEmit).inMilliseconds >= 1000) {
+        _lastVideoEventEmit = now;
+        widget.onVideoEvent!('video_position',
+            positionMs: controller.value.position.inMilliseconds,
+            durationMs: controller.value.duration.inMilliseconds);
       }
     }
   }
@@ -398,6 +433,7 @@ class _FeedReelCardState extends ConsumerState<FeedReelCard>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initVideo();
 
     _contentController = AnimationController(
@@ -484,19 +520,24 @@ class _FeedReelCardState extends ConsumerState<FeedReelCard>
     if (url.isEmpty) return;
 
     final fullUrl = UploadApi.fullUrl(url);
+    final firstFrameStopwatch = Stopwatch()..start();
     try {
       final player = await VideoCacheService.getControllerFor(fullUrl);
       final VideoPlayerController actualCtrl = (player is VideoPlayerController) ? player : player.controller;
-      
+
       await actualCtrl.initialize();
       if (!mounted) {
         await actualCtrl.dispose();
         return;
       }
+      firstFrameStopwatch.stop();
       actualCtrl.setLooping(true);
-      actualCtrl.setVolume(0); // muted by default in feed
+      actualCtrl.setVolume(0); // muted-by-default policy (see CACHE_AND_PREFETCH.md)
       if (widget.isPlayActive) {
         await actualCtrl.play();
+        widget.onVideoEvent?.call('video_started');
+        widget.onVideoEvent?.call('video_first_frame',
+            positionMs: firstFrameStopwatch.elapsedMilliseconds);
       }
       if (mounted) {
         setState(() {
@@ -599,6 +640,7 @@ class _FeedReelCardState extends ConsumerState<FeedReelCard>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _flashDealTimer?.cancel();
     _cleanupVideo();
     _contentController.dispose();

@@ -11,6 +11,8 @@ import 'package:shoofha/core/widgets/glass_bottom_sheet.dart';
 import 'package:shoofha/core/widgets/shoofha_refresh.dart';
 import 'package:shoofha/features/feed/application/feed_controller.dart';
 import 'package:shoofha/features/explore/presentation/widgets/smart_search_engine.dart';
+import 'package:shoofha/core/api/api_client.dart';
+import 'package:shoofha/core/api/feed_api.dart';
 import 'package:shoofha/core/api/store_api.dart';
 import 'package:shoofha/core/api/reel_api.dart';
 import 'package:shoofha/core/services/location_service.dart';
@@ -206,7 +208,23 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
         lat: position?.latitude,
         lng: position?.longitude,
       );
-      final reelsResult = await ReelApi.listReels(perPage: 12);
+      // Explore uses the discovery pipeline (surface=explore) for signed-in
+      // accounts; guests get the public chronological /reels list — the
+      // documented anonymous-discovery policy.
+      List<dynamic> reelRows;
+      if (ApiClient.activeAccountId != null &&
+          ApiClient.activeAccountId!.isNotEmpty) {
+        final page = await FeedApi.fetchPage(
+            surface: 'explore', contentTypes: 'reel', limit: 12);
+        reelRows = (page['items'] as List? ?? [])
+            .map((i) => (i as Map<String, dynamic>)['reel'])
+            .whereType<Map<String, dynamic>>()
+            .map((r) => {...r, 'title': r['caption'] ?? ''})
+            .toList();
+      } else {
+        final reelsResult = await ReelApi.listReels(perPage: 12);
+        reelRows = reelsResult['reels'] as List? ?? [];
+      }
 
       if (!mounted) return;
       setState(() {
@@ -239,7 +257,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
           );
         }).toList();
 
-        _loadedReels = (reelsResult['reels'] as List? ?? []).map((r) => _ReelItem(
+        _loadedReels = reelRows.map((r) => _ReelItem(
           r['store_name'] ?? '', r['title'] ?? '', AppColors.navy,
         )).toList();
 
