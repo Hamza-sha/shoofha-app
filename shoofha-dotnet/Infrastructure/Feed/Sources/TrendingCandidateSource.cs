@@ -11,17 +11,24 @@ using Shoofha.Infrastructure.Data;
 namespace Shoofha.Infrastructure.Feed.Sources
 {
     /// <summary>
-    /// Engagement-velocity approximation over a recent window: likes are weighted
-    /// above views, normalized against the best item in the batch. SD1 reads
-    /// counters from the DB; a Redis rolling counter can replace this query
-    /// behind the same Key without touching the pipeline.
+    /// Trending reels. Primary signal: Redis time-window velocity
+    /// (TRENDING_VELOCITY_V1 — unique-actor-capped weighted engagement over
+    /// 1h, falling back to 24h). When Redis is unavailable or cold it degrades
+    /// to the SD1 static DB counters (likes×3+views in the fresh window), so
+    /// the feed never depends on Redis being up.
     /// </summary>
     public class TrendingCandidateSource : FeedCandidateSourceBase
     {
         private readonly FeedOptions _options;
+        private readonly ITrendingVelocityService _velocity;
 
-        public TrendingCandidateSource(ApplicationDbContext db, IOptions<FeedOptions> options) : base(db)
-            => _options = options.Value;
+        public TrendingCandidateSource(
+            ApplicationDbContext db, IOptions<FeedOptions> options, ITrendingVelocityService velocity)
+            : base(db)
+        {
+            _options = options.Value;
+            _velocity = velocity;
+        }
 
         public override string Key => "trending";
 
@@ -30,6 +37,50 @@ namespace Shoofha.Infrastructure.Feed.Sources
         {
             if (!context.WantsType(FeedItemTypes.Reel)) return Array.Empty<FeedCandidate>();
 
+            var fromVelocity = await FromVelocityAsync(context, take, ct);
+            if (fromVelocity.Count > 0) return fromVelocity;
+
+            return await FromDbCountersAsync(context, take, ct);
+        }
+
+        private async Task<IReadOnlyList<FeedCandidate>> FromVelocityAsync(
+            FeedQueryContext context, int take, CancellationToken ct)
+        {
+            var top = await _velocity.TopAsync(FeedItemTypes.Reel, "1h", take * 2, ct);
+            if (top.Count == 0)
+                top = await _velocity.TopAsync(FeedItemTypes.Reel, "24h", take * 2, ct);
+            if (top.Count == 0) return Array.Empty<FeedCandidate>();
+
+            var ids = top.Select(t => t.ItemId).ToList();
+            var rows = await Db.Reels.AsNoTracking()
+                .Where(r => ids.Contains(r.Id)
+                            && r.Store.IsActive && r.Store.VerificationStatus == "approved"
+                            && (context.Category == null || r.Store.Category == context.Category))
+                .Select(r => new { r.Id, r.CreatedAt })
+                .ToListAsync(ct);
+            if (rows.Count == 0) return Array.Empty<FeedCandidate>();
+
+            var byId = rows.ToDictionary(r => r.Id);
+            var maxScore = Math.Max(top.Max(t => t.Score), 0.0001);
+
+            return top
+                .Where(t => byId.ContainsKey(t.ItemId))
+                .Take(take)
+                .Select(t => new FeedCandidate
+                {
+                    ItemId = t.ItemId,
+                    ItemType = FeedItemTypes.Reel,
+                    SourceKey = Key,
+                    ReasonCode = FeedReasonCodes.Trending,
+                    BaseScore = 0.4 + 0.6 * t.Score / maxScore,
+                    SourceTimestamp = byId[t.ItemId].CreatedAt
+                })
+                .ToList();
+        }
+
+        private async Task<IReadOnlyList<FeedCandidate>> FromDbCountersAsync(
+            FeedQueryContext context, int take, CancellationToken ct)
+        {
             var since = context.Now.AddDays(-_options.FreshWindowDays);
             var reels = await Db.Reels.AsNoTracking()
                 .Where(r => r.CreatedAt >= since

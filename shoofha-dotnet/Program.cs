@@ -94,12 +94,19 @@ builder.Services.AddScoped<IFeedCandidateSource, Shoofha.Infrastructure.Feed.Sou
 builder.Services.AddScoped<IFeedCandidateSource, Shoofha.Infrastructure.Feed.Sources.StoreAffinityCandidateSource>();
 builder.Services.AddScoped<IFeedCandidateSource, Shoofha.Infrastructure.Feed.Sources.CommerceIntentCandidateSource>();
 builder.Services.AddScoped<IFeedCandidateSource, Shoofha.Infrastructure.Feed.Sources.ExplorationCandidateSource>();
+builder.Services.AddSingleton<Shoofha.Infrastructure.Feed.FeedCursorProtector>();
 builder.Services.AddScoped<Shoofha.Infrastructure.Feed.FeedEligibilityFilter>();
 builder.Services.AddScoped<Shoofha.Infrastructure.Feed.FeedPersonalizationLoader>();
 builder.Services.AddScoped<Shoofha.Infrastructure.Feed.FeedScorer>();
 builder.Services.AddScoped<Shoofha.Infrastructure.Feed.FeedDiversityReranker>();
 builder.Services.AddScoped<Shoofha.Infrastructure.Feed.FeedAssemblyService>();
 builder.Services.AddScoped<IExperimentService, ExperimentService>();
+// Trending velocity (SD2A): Redis windowed counters with DB fallback.
+builder.Services.Configure<Shoofha.Infrastructure.Feed.TrendingOptions>(
+    builder.Configuration.GetSection(Shoofha.Infrastructure.Feed.TrendingOptions.SectionName));
+builder.Services.AddSingleton<ITrendingBackend, RedisTrendingBackend>();
+builder.Services.AddSingleton<ITrendingVelocityService, Shoofha.Infrastructure.Feed.TrendingVelocityService>();
+builder.Services.AddScoped<Shoofha.Infrastructure.Jobs.FeedDataRetentionJob>();
 builder.Services.AddHttpClient();
 builder.Services.AddSignalR();
 
@@ -318,6 +325,17 @@ app.UseHangfireDashboard("/hangfire", new DashboardOptions
 {
     Authorization = new[] { new HangfireAdminAuthorizationFilter(app.Environment.IsDevelopment()) }
 });
+
+// --- Recurring jobs (Hangfire) ---
+try
+{
+    RecurringJob.AddOrUpdate<Shoofha.Infrastructure.Jobs.FeedDataRetentionJob>(
+        "feed-data-retention", job => job.RunScheduledAsync(), "0 4 * * *");
+}
+catch (Exception ex)
+{
+    Log.Warning(ex, "Could not register feed-data-retention recurring job (Hangfire storage unavailable).");
+}
 
 app.MapControllers();
 app.MapHub<Shoofha.WebApi.Hubs.ChatHub>("/hubs/chat");

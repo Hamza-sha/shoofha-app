@@ -36,12 +36,16 @@ namespace Shoofha.WebApi.Controllers
 
         private readonly ApplicationDbContext _db;
         private readonly IAccountContext _account;
+        private readonly ITrendingVelocityService _trending;
         private readonly ILogger<EventsController> _logger;
 
-        public EventsController(ApplicationDbContext db, IAccountContext account, ILogger<EventsController> logger)
+        public EventsController(
+            ApplicationDbContext db, IAccountContext account,
+            ITrendingVelocityService trending, ILogger<EventsController> logger)
         {
             _db = db;
             _account = account;
+            _trending = trending;
             _logger = logger;
         }
 
@@ -164,6 +168,16 @@ namespace Shoofha.WebApi.Controllers
                 _logger.LogInformation(ex, "Event ingest hit idempotency index; retrying row-by-row.");
                 _db.ChangeTracker.Clear();
                 (accepted, duplicates) = await IngestRowByRowAsync(valid, existing, accountId, userId, now, ct);
+            }
+
+            // Accepted item-level signals feed trending velocity. RecordAsync
+            // swallows its own failures — telemetry ingest never depends on Redis.
+            foreach (var e in valid)
+            {
+                if (existing.Contains(e.EventId)) continue;
+                if (string.IsNullOrEmpty(e.ItemId) || string.IsNullOrEmpty(e.ItemType)) continue;
+                await _trending.RecordAsync(
+                    new TrendingSignal(e.ItemType!, e.ItemId!, accountId, e.EventType, e.WatchTimeMs), ct);
             }
 
             return Ok(new EventsIngestResponseDto
