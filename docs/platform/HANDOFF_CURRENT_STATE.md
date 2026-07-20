@@ -1,15 +1,47 @@
-# HANDOFF — Current State (SD1 Social Discovery Foundation Complete)
+# HANDOFF — Current State (SD2A Discovery Completion)
 
-_Last updated: 2026-07-18. SD1 gate: PARTIAL PASS (all code/tests/Docker runtime
-verified; physical-device pass pending — V2058 was not connected)._
+_Last updated: 2026-07-19. SD2A gate: PARTIAL PASS — everything except the
+physical-device acceptance is implemented, tested and Docker-runtime verified;
+V2058 was not connected in either session (see
+docs/discovery/DEVICE_ACCEPTANCE_SD2A.md for the ready-to-run 28-step script)._
 
 ## Branch & Checkpoint References
-- **Branch:** `claude/social-discovery-foundation`
-- **Safety Tag:** `safe/pre-social-discovery-foundation` (`a695ed04…`, = B2B3+snapshot HEAD)
-- **SD1 commits:** `8f769b5` docs(discovery) · `2604014` feat(discovery) pipeline ·
-  `215d12f` fix(tests) SignalR harness · `d9e4d20` test(discovery) ·
-  `5eb1544` feat(flutter) discovery feed · `6d6a4a9` fix(tests) jwt resolve ·
-  (+ final docs(platform) commit recording this state)
+- **Branch:** `claude/sd2a-discovery-completion` (from `safe/sd1-partial-pass` = `0dbe885`)
+- **SD1 commits:** `8f769b5`·`2604014`·`215d12f`·`d9e4d20`·`5eb1544`·`6d6a4a9`·`0dbe885`
+- **SD2A commits:** `6078d5f` signed cursors · `7afb0b4` surfaces + real /reels ·
+  `adb1980` trending velocity + retention · `2ec25d9` flutter wiring/media/recovery ·
+  `1b3763e` tests · `73b0e35` redis fail-fast · (+ docs commits recording this state)
+- Pre-existing repo note: `git fsck` reports the OLD tag
+  `safe/ag0-ag4-canonical-pass` pointing at a missing object (`d0a7f4a…`, from the
+  external "antigravity" session that never pushed its objects here). Left
+  untouched — owner may delete the broken tag.
+
+## Milestone SD2A — Discovery Completion (DONE except device, 2026-07-19)
+- **Signed cursors** (CURSOR_SEMANTICS.md): HMAC v2 session tokens bound to
+  account/surface/experiment, 900 s TTL from first page; 400 `FEED_CURSOR_INVALID`
+  / 410 `FEED_CURSOR_EXPIRED`; Flutter auto-refreshes once on 410.
+- **Canonical surfaces**: home_for_you / home_following (STRICT following-only) /
+  explore / nearby / products / stores + compat aliases; per-surface source
+  allowlists in `Feed:SurfaceSources`.
+- **Real /reels endpoints** (`ReelsController`): list/search/create/like/save/view
+  with the legacy contract — Flutter no longer calls nonexistent routes; home
+  Following + Explore ride /feed; search stays literal search.
+- **Event wiring complete** through `FeedInteractionLogger` (+ video lifecycle:
+  quartiles/completion/replay, first-frame metric, background pause; hide /
+  not-interested share-sheet actions with optimistic removal). Gaps:
+  comments_opened / content_reported / notification_opened await their UIs.
+- **Trending velocity v1** (TRENDING_VELOCITY_V1.md): Redis 5m/1h/24h windows,
+  actor caps, negative penalties, hashed actors, DB fallback. Not ML.
+- **Retention enforced**: daily `feed-data-retention` Hangfire job (batched,
+  idempotent, dry-run; deleted-account purge + event tombstoning).
+- **Verification**: 138/138 dotnet · 12/12 flutter · 0 analyzer errors ·
+  26/26 SD1 smoke + 13/13 SD2A functional checks on Docker · baseline
+  PERFORMANCE_BASELINE_SD2A.md (cold p50 63 ms / warm 16 ms / redis-down 82 ms
+  after fix `73b0e35`; concurrency capped by the global 100 req/min rate-limit
+  partition — flagged for review).
+- **Next (SD2B suggestion)**: V2058 device acceptance, notifications list UI +
+  notification_opened, report flow UI, per-request DB query instrumentation,
+  rate-limiter partition review, poster-before-video media work.
 
 ## Milestone SD1 — Social Discovery Foundation (DONE, 2026-07-18)
 The feed is now a measurable multi-stage server pipeline, not a query:

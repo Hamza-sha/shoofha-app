@@ -103,8 +103,26 @@ Docker service starts · the real user flow is verified · docs updated · focus
   and cache keys are all ACTIVE-ACCOUNT-scoped; `discoveryFeedProvider` rebuilds on switch.
 - Docs in `docs/discovery/` are the contract — extend the pipeline stages (e.g. future
   Two-Tower/ANN retrieval) behind the existing interfaces; do not bypass them.
-- Home "Following"/"Search" modes still use the legacy client feed path (legacy `/reels`
-  endpoints still absent in .NET) — migrate them onto `/feed` surfaces in a later checkpoint.
+
+## Social discovery status (SD2A COMPLETION — 2026-07-19)
+- **Cursors are signed session tokens** (HMAC v2, bound to account+surface+experiment,
+  900s TTL): tampered/foreign ⇒ 400 `FEED_CURSOR_INVALID`; TTL/experiment/version ⇒
+  410 `FEED_CURSOR_EXPIRED` (Flutter auto-refreshes once). See CURSOR_SEMANTICS.md.
+- **Canonical surfaces**: home_for_you · home_following (STRICT following-only) ·
+  explore · nearby · products · stores (`home`/`reels` = compat aliases;
+  `Feed:SurfaceSources` allowlists). Home For You/Following + Explore ride `/feed`.
+- **`/reels` endpoints are REAL now** (`ReelsController`, legacy contract keys):
+  list/search(create for business accounts)/like/save/view — never re-point Flutter
+  at ranking for search; search stays literal.
+- **Trending = Redis windowed velocity** (actor-capped, negative penalties, hashed
+  actors, DB fallback — TRENDING_VELOCITY_V1.md). Weighted counting, NOT ML.
+- **Retention is enforced** by the daily `feed-data-retention` Hangfire job
+  (batched/idempotent/dry-run; deleted accounts purged + events tombstoned).
+- All client events flow through `FeedInteractionLogger` ONLY (video quartiles,
+  server-confirmed order_created, eager negative-feedback flush). Pending UIs:
+  comments, report flow, notifications list (their events are defined, unwired).
+- V2058 device acceptance still pending (device never connected) —
+  DEVICE_ACCEPTANCE_SD2A.md holds the ready 28-step script.
 
 ## Platform direction (approved product vision — Phase A designed 2026-07-11)
 Shoofha is a multi-account, capability-based social-commerce + local-discovery platform,
