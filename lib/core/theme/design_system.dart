@@ -1,24 +1,48 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:shoofha/core/theme/app_colors.dart';
+import 'package:shoofha/core/theme/app_radius.dart';
+import 'package:shoofha/core/theme/app_spacing.dart';
 
-// Design System Foundation for Shoofha 2.0
+export 'package:shoofha/core/theme/app_colors.dart';
+export 'package:shoofha/core/theme/app_elevations.dart';
+export 'package:shoofha/core/theme/app_motion.dart';
+export 'package:shoofha/core/theme/app_radius.dart';
+export 'package:shoofha/core/theme/app_spacing.dart';
+export 'package:shoofha/core/theme/app_typography.dart';
+
+/// Design System V2 Foundation for Shoofha
 class DesignSystem {
+  DesignSystem._();
+
   // --- Spacing Tokens ---
-  static const double spaceXS = 4.0;
-  static const double spaceS = 8.0;
-  static const double spaceM = 16.0;
-  static const double spaceL = 24.0;
-  static const double spaceXL = 32.0;
+  static const double spaceXXS = AppSpacing.xxs;
+  static const double spaceXS = AppSpacing.xs;
+  static const double spaceS = AppSpacing.sm;
+  static const double spaceM = AppSpacing.md;
+  static const double spaceL = AppSpacing.lg;
+  static const double spaceXL = AppSpacing.xl;
+  static const double spaceXXL = AppSpacing.xxl;
 
   // --- Radius Tokens ---
-  static final BorderRadius radiusCard = BorderRadius.circular(18.0);
-  static final BorderRadius radiusButton = BorderRadius.circular(14.0);
-  static final BorderRadius radiusSheet = const BorderRadius.vertical(top: Radius.circular(28.0));
+  static final BorderRadius radiusCard = AppRadius.xLarge;
+  static final BorderRadius radiusButton = AppRadius.large;
+  static final BorderRadius radiusSheet = AppRadius.topSheet;
 
-  // --- Theme Background Colors ---
-  static const Color backgroundDeepVelvet = Color(0xFF080914);
-  static const Color surfaceGlassDark = Color(0xFF0F1121);
+  // --- Theme Background & Surface Colors ---
+  static const Color backgroundDeepVelvet = AppColors.surfacePrimaryDark;
+  static const Color surfaceGlassDark = AppColors.surfaceSecondaryDark;
+
+  // --- Touch Target Tokens ---
+  static const double minTouchTargetSize = 48.0;
+
+  // --- Icon & Avatar Sizes ---
+  static const double iconSizeSmall = 18.0;
+  static const double iconSizeMedium = 22.0;
+  static const double iconSizeLarge = 28.0;
+  static const double avatarSizeSmall = 32.0;
+  static const double avatarSizeMedium = 44.0;
+  static const double avatarSizeLarge = 64.0;
 
   // --- Shadows ---
   static List<BoxShadow> get premiumShadow => [
@@ -38,7 +62,8 @@ class DesignSystem {
       ];
 }
 
-// --- Glassmorphic Container ---
+/// --- Glassmorphic Container ---
+/// Allowed use cases: Floating navigation, selected media overlays, media controls, compact sheets, AI hero.
 class GlassContainer extends StatelessWidget {
   final Widget child;
   final double blur;
@@ -65,8 +90,28 @@ class GlassContainer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final effectiveRadius = borderRadius ?? DesignSystem.radiusCard;
+    final isLight = Theme.of(context).brightness == Brightness.light;
+
+    final media = MediaQuery.maybeOf(context);
+    final reduceBlur = media != null && (media.disableAnimations || media.accessibleNavigation);
+
+    if (reduceBlur) {
+      return Container(
+        width: width,
+        height: height,
+        padding: padding,
+        decoration: BoxDecoration(
+          color: color ?? (isLight ? AppColors.surfaceSecondaryLight : AppColors.surfaceSecondaryDark),
+          borderRadius: effectiveRadius,
+          border: border ?? Border.all(color: isLight ? AppColors.surfaceBorderLight : AppColors.surfaceBorderDark),
+        ),
+        child: child,
+      );
+    }
+
     return ClipRRect(
-      borderRadius: borderRadius ?? DesignSystem.radiusCard,
+      borderRadius: effectiveRadius,
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
         child: Container(
@@ -74,9 +119,9 @@ class GlassContainer extends StatelessWidget {
           height: height,
           padding: padding,
           decoration: BoxDecoration(
-            color: (color ?? Colors.white).withValues(alpha: opacity),
-            borderRadius: borderRadius ?? DesignSystem.radiusCard,
-            border: border ?? Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            color: (color ?? (isLight ? Colors.white : Colors.white)).withValues(alpha: opacity),
+            borderRadius: effectiveRadius,
+            border: border ?? Border.all(color: (isLight ? AppColors.navy : Colors.white).withValues(alpha: isLight ? 0.12 : 0.08)),
           ),
           child: child,
         ),
@@ -85,7 +130,7 @@ class GlassContainer extends StatelessWidget {
   }
 }
 
-// --- Premium Button (Gradients / Borders) ---
+/// --- Legacy Compatibility Premium Button ---
 class PremiumButton extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
@@ -125,7 +170,8 @@ class PremiumButton extends StatelessWidget {
             color: Colors.white,
             fontWeight: FontWeight.bold,
             fontFamily: 'Cairo',
-            fontSize: 12.5,
+            fontSize: 13,
+            height: 1.3,
           ),
         ),
       ],
@@ -135,9 +181,10 @@ class PremiumButton extends StatelessWidget {
       return OutlinedButton(
         onPressed: onTap,
         style: OutlinedButton.styleFrom(
-          side: const BorderSide(color: Colors.white24),
+          side: const BorderSide(color: AppColors.borderOnDark),
           shape: RoundedRectangleBorder(borderRadius: DesignSystem.radiusButton),
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
+          minimumSize: const Size(88, DesignSystem.minTouchTargetSize),
         ),
         child: child,
       );
@@ -160,6 +207,7 @@ class PremiumButton extends StatelessWidget {
           shadowColor: Colors.transparent,
           shape: RoundedRectangleBorder(borderRadius: DesignSystem.radiusButton),
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
+          minimumSize: const Size(88, DesignSystem.minTouchTargetSize),
         ),
         child: child,
       ),
@@ -167,7 +215,7 @@ class PremiumButton extends StatelessWidget {
   }
 }
 
-// --- Premium Input Fields ---
+/// --- Legacy Compatibility Premium Input ---
 class PremiumInput extends StatelessWidget {
   final TextEditingController controller;
   final String hint;
@@ -188,26 +236,33 @@ class PremiumInput extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isLight = Theme.of(context).brightness == Brightness.light;
+
     return TextField(
       controller: controller,
       obscureText: isPassword,
       keyboardType: keyboardType,
       onChanged: onChanged,
-      style: const TextStyle(color: Colors.white, fontFamily: 'Cairo', fontSize: 13),
+      style: TextStyle(
+        color: isLight ? AppColors.textPrimaryLight : AppColors.textPrimaryDark,
+        fontFamily: 'Cairo',
+        fontSize: 13,
+        height: 1.4,
+      ),
       decoration: InputDecoration(
         hintText: hint,
-        hintStyle: const TextStyle(color: Colors.white38),
-        prefixIcon: icon != null ? Icon(icon, color: Colors.white38, size: 18) : null,
+        hintStyle: TextStyle(color: isLight ? AppColors.textMutedLight : AppColors.textMutedDark),
+        prefixIcon: icon != null ? Icon(icon, color: isLight ? AppColors.textMutedLight : AppColors.textMutedDark, size: 18) : null,
         filled: true,
-        fillColor: Colors.white.withValues(alpha: 0.03),
+        fillColor: isLight ? AppColors.surfaceSecondaryLight : Colors.white.withValues(alpha: 0.03),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Colors.white12),
+          borderSide: BorderSide(color: isLight ? AppColors.surfaceBorderLight : AppColors.borderOnDark),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Colors.white10),
+          borderSide: BorderSide(color: isLight ? AppColors.surfaceBorderLight : AppColors.borderOnDark),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
@@ -218,7 +273,7 @@ class PremiumInput extends StatelessWidget {
   }
 }
 
-// --- Dynamic Visual Feedback Components ---
+/// --- Legacy Compatibility Status View ---
 class PremiumStatusView extends StatelessWidget {
   final IconData icon;
   final Color iconColor;
@@ -239,6 +294,8 @@ class PremiumStatusView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isLight = Theme.of(context).brightness == Brightness.light;
+
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -253,13 +310,23 @@ class PremiumStatusView extends StatelessWidget {
             const SizedBox(height: 18),
             Text(
               title,
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15, fontFamily: 'Cairo'),
+              style: TextStyle(
+                color: isLight ? AppColors.textPrimaryLight : AppColors.textPrimaryDark,
+                fontWeight: FontWeight.bold,
+                fontSize: 15,
+                fontFamily: 'Cairo',
+              ),
             ),
             const SizedBox(height: 8),
             Text(
               desc,
               textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white38, fontSize: 11, fontFamily: 'Cairo', height: 1.5),
+              style: TextStyle(
+                color: isLight ? AppColors.textSecondaryLight : AppColors.textSecondaryDark,
+                fontSize: 12,
+                fontFamily: 'Cairo',
+                height: 1.45,
+              ),
             ),
             if (actionLabel != null && onAction != null) ...[
               const SizedBox(height: 24),

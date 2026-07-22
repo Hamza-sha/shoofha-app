@@ -1,21 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shoofha/core/theme/app_colors.dart';
-import 'package:shoofha/core/theme/design_system.dart';
-import 'package:shoofha/features/auth/application/auth_notifier.dart';
-import 'package:shoofha/features/home/presentation/screens/home_screen.dart';
-import 'package:shoofha/features/explore/presentation/screens/explore_screen.dart';
-import 'package:shoofha/features/offers/presentation/screens/top_offers_screen.dart';
-import 'package:shoofha/features/cart/presentation/screens/cart_screen.dart';
-import 'package:shoofha/features/profile/presentation/screens/profile_screen.dart';
-import 'package:shoofha/features/merchant/presentation/screens/merchant_dashboard_screen.dart';
-import 'package:shoofha/features/merchant/presentation/screens/merchant_orders_screen.dart';
-import 'package:shoofha/features/messages/presentation/screens/messages_inbox_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shoofha/core/localization/app_localizations.dart';
-import 'package:shoofha/features/messages/application/messages_controller.dart';
-import 'package:shoofha/features/cart/application/cart_controller.dart';
+import 'package:shoofha/core/theme/design_system.dart';
 import 'package:shoofha/features/accounts/presentation/widgets/account_switcher_sheet.dart';
+import 'package:shoofha/features/auth/application/auth_notifier.dart';
+import 'package:shoofha/features/cart/application/cart_controller.dart';
+import 'package:shoofha/features/cart/presentation/screens/cart_screen.dart';
+import 'package:shoofha/features/explore/presentation/screens/explore_screen.dart';
+import 'package:shoofha/features/home/presentation/screens/home_screen.dart';
+import 'package:shoofha/features/merchant/presentation/screens/merchant_dashboard_screen.dart';
+import 'package:shoofha/features/merchant/presentation/screens/merchant_orders_screen.dart';
+import 'package:shoofha/features/messages/application/messages_controller.dart';
+import 'package:shoofha/features/messages/presentation/screens/messages_inbox_screen.dart';
+import 'package:shoofha/features/offers/presentation/screens/top_offers_screen.dart';
+import 'package:shoofha/features/profile/presentation/screens/profile_screen.dart';
 
 class MainShellTabs {
   static final ValueNotifier<int> index = ValueNotifier<int>(0);
@@ -108,27 +107,27 @@ class _MainShellState extends ConsumerState<MainShell> {
                   NavigationRailDestination(
                     icon: const Icon(Icons.home_outlined, color: Colors.white60),
                     selectedIcon: const Icon(Icons.home, color: AppColors.teal),
-                    label: Text(AppLocalizations.of(context).tr('home'), style: const TextStyle(color: Colors.white70)),
+                    label: Text(AppLocalizations.of(context).tr('home'), style: const TextStyle(color: Colors.white70, fontFamily: 'Cairo')),
                   ),
                   NavigationRailDestination(
                     icon: const Icon(Icons.explore_outlined, color: Colors.white60),
                     selectedIcon: const Icon(Icons.explore, color: AppColors.teal),
-                    label: Text(AppLocalizations.of(context).tr('explore'), style: const TextStyle(color: Colors.white70)),
+                    label: Text(AppLocalizations.of(context).tr('explore'), style: const TextStyle(color: Colors.white70, fontFamily: 'Cairo')),
                   ),
                   NavigationRailDestination(
                     icon: const Icon(Icons.local_offer_outlined, color: Colors.white60),
                     selectedIcon: const Icon(Icons.local_offer, color: AppColors.teal),
-                    label: Text(AppLocalizations.of(context).tr('offers'), style: const TextStyle(color: Colors.white70)),
+                    label: Text(AppLocalizations.of(context).tr('offers'), style: const TextStyle(color: Colors.white70, fontFamily: 'Cairo')),
                   ),
                   NavigationRailDestination(
                     icon: const Icon(Icons.shopping_bag_outlined, color: Colors.white60),
                     selectedIcon: const Icon(Icons.shopping_bag, color: AppColors.teal),
-                    label: Text(AppLocalizations.of(context).tr('cart'), style: const TextStyle(color: Colors.white70)),
+                    label: Text(AppLocalizations.of(context).tr('cart'), style: const TextStyle(color: Colors.white70, fontFamily: 'Cairo')),
                   ),
                   NavigationRailDestination(
                     icon: const Icon(Icons.person_outline, color: Colors.white60),
                     selectedIcon: const Icon(Icons.person, color: AppColors.teal),
-                    label: Text(AppLocalizations.of(context).tr('profile'), style: const TextStyle(color: Colors.white70)),
+                    label: Text(AppLocalizations.of(context).tr('profile'), style: const TextStyle(color: Colors.white70, fontFamily: 'Cairo')),
                   ),
                 ],
               ),
@@ -183,6 +182,7 @@ class _BottomNav extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
     final bottomPad = MediaQuery.paddingOf(context).bottom;
+    final isLight = Theme.of(context).brightness == Brightness.light;
 
     final items = isMerchant
         ? [
@@ -200,13 +200,12 @@ class _BottomNav extends StatelessWidget {
             (Icons.person_outline_rounded, Icons.person_rounded, t.tr('profile')),
           ];
 
-    final isLight = Theme.of(context).brightness == Brightness.light;
-
     return SafeArea(
       top: false,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad > 0 ? bottomPad * 0.4 : 16),
+        padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad > 0 ? bottomPad * 0.35 : 12),
         child: Container(
+          height: 64,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(22),
             boxShadow: isLight
@@ -222,7 +221,7 @@ class _BottomNav extends StatelessWidget {
           child: GlassContainer(
             borderRadius: BorderRadius.circular(22),
             blur: 24,
-            opacity: isLight ? 0.85 : 0.08,
+            opacity: isLight ? 0.88 : 0.08,
             color: isLight ? Colors.white : Colors.white,
             border: Border.all(
               color: isLight
@@ -230,31 +229,62 @@ class _BottomNav extends StatelessWidget {
                   : Colors.white.withValues(alpha: 0.1),
               width: isLight ? 1.5 : 1.2,
             ),
-            child: SizedBox(
-              height: 64,
-              child: Row(
-                children: List.generate(
-                  5,
-                  (i) {
-                    final isTargetTab = i == 3;
-                    final numberToDisplay = isMerchant ? unread : cartCount;
+            child: LayoutBuilder(
+              builder: (ctx, constraints) {
+                final tabWidth = constraints.maxWidth / 5;
 
-                    return Expanded(
-                      child: _Tab(
-                        icon: items[i].$1,
-                        activeIcon: items[i].$2,
-                        label: items[i].$3,
-                        selected: current == i,
-                        showBadge: isTargetTab,
-                        unread: isTargetTab ? numberToDisplay : 0,
-                        isLight: isLight,
-                        onTap: () => onTap(i),
-                        onLongPress: i == 4 ? () => showAccountSwitcherSheet(context) : null,
+                return Stack(
+                  children: [
+                    // Animated sliding selection background indicator.
+                    // The sibling Row reverses its children under RTL (tab 0
+                    // sits at the far right), so the indicator must sit at the
+                    // mirrored physical slot to line up with the active tab.
+                    // A directional `start` resolved to the wrong edge here and
+                    // left the pill under the opposite tab, so compute the
+                    // physical `left` slot explicitly from the text direction.
+                    AnimatedPositioned(
+                      duration: AppMotion.duration(context, AppMotion.fast),
+                      curve: AppMotion.curveStandard,
+                      top: 4,
+                      bottom: 4,
+                      left: tabWidth *
+                          (Directionality.of(context) == TextDirection.rtl
+                              ? (items.length - 1 - current)
+                              : current),
+                      width: tabWidth,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: AppColors.teal.withValues(alpha: isLight ? 0.12 : 0.18),
+                          borderRadius: BorderRadius.circular(18),
+                        ),
                       ),
-                    );
-                  },
-                ),
-              ),
+                    ),
+                    Row(
+                      children: List.generate(
+                        5,
+                        (i) {
+                          final isTargetTab = i == 3;
+                          final numberToDisplay = isMerchant ? unread : cartCount;
+
+                          return Expanded(
+                            child: _Tab(
+                              icon: items[i].$1,
+                              activeIcon: items[i].$2,
+                              label: items[i].$3,
+                              selected: current == i,
+                              showBadge: isTargetTab,
+                              unread: isTargetTab ? numberToDisplay : 0,
+                              isLight: isLight,
+                              onTap: () => onTap(i),
+                              onLongPress: i == 4 ? () => showAccountSwitcherSheet(context) : null,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -271,6 +301,7 @@ class _Tab extends StatefulWidget {
   final bool isLight;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
+
   const _Tab({
     required this.icon,
     required this.activeIcon,
@@ -296,12 +327,12 @@ class _TabState extends State<_Tab> with SingleTickerProviderStateMixin {
     super.initState();
     _bounce = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 250),
+      duration: AppMotion.fast,
     );
     _scale = TweenSequence<double>([
-      TweenSequenceItem(tween: Tween(begin: 1.0, end: 0.85), weight: 30),
-      TweenSequenceItem(tween: Tween(begin: 0.85, end: 1.1), weight: 35),
-      TweenSequenceItem(tween: Tween(begin: 1.1, end: 1.0), weight: 35),
+      TweenSequenceItem(tween: Tween(begin: 1.0, end: 0.88), weight: 30),
+      TweenSequenceItem(tween: Tween(begin: 0.88, end: 1.08), weight: 35),
+      TweenSequenceItem(tween: Tween(begin: 1.08, end: 1.0), weight: 35),
     ]).animate(_bounce);
   }
 
@@ -322,73 +353,74 @@ class _TabState extends State<_Tab> with SingleTickerProviderStateMixin {
     final theme = Theme.of(context);
     final unselectedColor = widget.isLight ? Colors.black45 : Colors.white38;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: widget.onTap,
-      onLongPress: widget.onLongPress,
-      child: AnimatedBuilder(
-        animation: _bounce,
-        builder: (_, child) => Transform.scale(scale: _scale.value, child: child),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      label: widget.label,
+      child: Tooltip(
+        message: widget.onLongPress != null ? '${widget.label} (اضغط مطولاً للتبديل بين الحسابات)' : widget.label,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
+          child: AnimatedBuilder(
+            animation: _bounce,
+            builder: (_, child) => Transform.scale(scale: _scale.value, child: child),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
-                  child: Icon(
-                    widget.selected ? widget.activeIcon : widget.icon,
-                    key: ValueKey(widget.selected),
-                    size: 22,
-                    color: widget.selected ? AppColors.teal : unselectedColor,
-                  ),
-                ),
-                if (widget.showBadge && widget.unread > 0)
-                  Positioned(
-                    top: -4,
-                    right: -8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: AppColors.orange,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        widget.unread > 99 ? '99+' : '${widget.unread}',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w900,
-                          fontSize: 9,
-                        ),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    AnimatedSwitcher(
+                      duration: AppMotion.duration(context, AppMotion.fast),
+                      transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
+                      child: Icon(
+                        widget.selected ? widget.activeIcon : widget.icon,
+                        key: ValueKey(widget.selected),
+                        size: 22,
+                        color: widget.selected ? AppColors.teal : unselectedColor,
                       ),
                     ),
+                    if (widget.showBadge && widget.unread > 0)
+                      PositionedDirectional(
+                        top: -5,
+                        end: -8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppColors.orange,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            widget.unread > 99 ? '99+' : '${widget.unread}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w900,
+                              fontSize: 9,
+                              fontFamily: 'Cairo',
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: widget.selected ? AppColors.teal : unselectedColor,
+                    fontWeight: widget.selected ? FontWeight.w800 : FontWeight.w500,
+                    fontSize: 10,
+                    fontFamily: 'Cairo',
+                    height: 1.2,
                   ),
+                ),
               ],
             ),
-            const SizedBox(height: 4),
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 250),
-              curve: Curves.easeOutCubic,
-              width: widget.selected ? 12 : 0,
-              height: 2.5,
-              decoration: BoxDecoration(
-                color: AppColors.teal,
-                borderRadius: BorderRadius.circular(999),
-              ),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              widget.label,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: widget.selected ? AppColors.teal : unselectedColor,
-                fontWeight: widget.selected ? FontWeight.w800 : FontWeight.w500,
-                fontSize: 10,
-                fontFamily: 'Cairo',
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

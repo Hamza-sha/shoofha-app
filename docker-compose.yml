@@ -73,6 +73,7 @@ services:
       - DEBUG=${AI_DEBUG:-False}
       - ADMIN_EMAIL=${ADMIN_EMAIL:?set in .env}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:?set in .env}
+      - ADMIN_PHONE=${ADMIN_PHONE:?set in .env}
       - SECRET_KEY=${JWT_SECRET_KEY:?set in .env}
     depends_on:
       db:

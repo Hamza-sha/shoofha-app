@@ -1,9 +1,8 @@
 // core/theme/app_radius.dart
 //
-// Corner-radius scale for Shoofha. Pick a token instead of hand-writing
-// BorderRadius.circular(N) so the whole app shares a consistent rounding
-// language (all cards, all chips, all sheets look like they belong to
-// the same design system).
+// Corner-radius scale for Shoofha V2.
+// Pick a token instead of hand-writing BorderRadius.circular(N)
+// to ensure visual consistency across cards, chips, buttons, and sheets.
 library;
 
 import 'package:flutter/widgets.dart';
@@ -23,10 +22,10 @@ class AppRadius {
   /// 16pt — primary buttons, inputs (matches app_theme default).
   static const double lg = 16.0;
 
-  /// 20pt — cards (matches app_theme default CardTheme).
+  /// 20pt — cards (matches V2 CardTheme).
   static const double xl = 20.0;
 
-  /// 24pt — chips (matches app_theme default ChipTheme), sheets.
+  /// 24pt — chips (matches V2 ChipTheme), sheets.
   static const double xxl = 24.0;
 
   /// 32pt — large hero cards, bottom-sheet top corners.
