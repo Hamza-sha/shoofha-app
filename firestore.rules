@@ -2,7 +2,36 @@ rules_version = '2';
 
 // ══════════════════════════════════════════════════════════════════
 //  Shoofha — Firestore Security Rules
-//  Collections: users, conversations, messages
+//
+//  POSTURE: FAIL-CLOSED CONTAINMENT (Phase 1 — P0-SEC-001)
+//
+//  Why these rules deny chat instead of scoping it to participants:
+//
+//  Chat documents store `participants: [<backend user UUID>, <backend
+//  store UUID>]` (lib/core/services/firebase_chat_service.dart:68, and
+//  lib/features/messages/application/messages_controller.dart:71-78).
+//  Those are PostgreSQL UUIDs issued by the .NET API. `request.auth.uid`
+//  is a Firebase Auth UID from an entirely different namespace, and the
+//  repository contains no mapping between the two — no custom token, no
+//  custom claim, no lookup document (verified: zero matches for
+//  firebase_uid / createCustomToken / setCustomUserClaims).
+//
+//  A rule such as `request.auth.uid in resource.data.participants` would
+//  therefore compare two unrelated identifiers. It would look secure,
+//  deny every legitimate user, and prove nothing. Writing it would be
+//  security theatre, so we do not.
+//
+//  Until the owner picks a permanent chat owner, these paths are closed.
+//  Messaging is served by the .NET API (MessagesController /
+//  NotificationsController), which enforces real participant and account
+//  ownership checks against the same database that issued the UUIDs.
+//
+//  TO LIFT THIS CONTAINMENT, one of:
+//    A. .NET mints Firebase custom tokens whose uid IS the backend UUID
+//       (or that carry account_id / store_id custom claims). Then real
+//       participant rules become expressible and can replace these denies.
+//    B. Retire Firestore chat entirely in favour of .NET REST + SignalR.
+//  See docs/remediation/PHASE_1_SECURITY_REPORT.md.
 // ══════════════════════════════════════════════════════════════════
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -11,39 +40,46 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // ── User profiles (synced from backend) ──────────────────────
+    // ── User profiles ────────────────────────────────────────────
+    // Self-access only. Previously ANY signed-in user could read EVERY
+    // profile document, which is a bulk PII read. `userId` here is the
+    // Firebase UID (the document is keyed by request.auth.uid), so this
+    // comparison is between matching namespaces and is genuinely sound.
     match /users/{userId} {
-      allow read:  if isSignedIn();
+      allow read:  if isSignedIn() && request.auth.uid == userId;
       allow write: if isSignedIn() && request.auth.uid == userId;
     }
 
-    // ── Chats between customer and merchant ──────────────────────
-    // The Flutter client uses `chats` (firebase_chat_service.dart). Keeping
-    // `conversations` too for any older builds still in the wild.
-    //
-    // TODO(security): tighten to participant-only access once the chat data
-    // model uses Firebase Auth UIDs in `participants` (currently it stores
-    // backend UUIDs which don't match request.auth.uid).
+    // ── Chats / messages — CONTAINED (deny all) ──────────────────
+    // Was: `allow read, write: if isSignedIn();` — i.e. any account could
+    // read and modify every conversation and message in the project.
     match /chats/{chatId} {
-      // Temporarily allowing read/write if signed in as participants are backend UUIDs
-      allow read, write: if isSignedIn();
+      allow read, write: if false;
 
       match /messages/{msgId} {
-        allow read, write: if isSignedIn();
+        allow read, write: if false;
       }
     }
 
+    // ── Legacy conversations tree — CONTAINED (deny all) ─────────
+    // Kept as an explicit deny rather than deleted: leaving the path
+    // unmatched would fall through to the default-deny below anyway, but
+    // an explicit rule documents that this legacy collection is known,
+    // intentionally closed, and must be migrated deliberately.
     match /conversations/{convId} {
-      allow read, write: if isSignedIn();
+      allow read, write: if false;
 
       match /messages/{msgId} {
-        allow read, write: if isSignedIn();
+        allow read, write: if false;
       }
     }
 
-    // ── Notifications ────────────────────────────────────────────
+    // ── Notifications — CONTAINED (deny all) ─────────────────────
+    // Was readable AND writable by any signed-in user. The Flutter client
+    // never reads or writes this collection (notifications come from the
+    // .NET NotificationsController), so closing it costs nothing.
     match /notifications/{notifId} {
-      allow read, write: if isSignedIn();
+      allow read, write: if false;
     }
 
     // ── Default deny ─────────────────────────────────────────────
