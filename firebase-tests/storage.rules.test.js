@@ -6,10 +6,23 @@
  * signed-in party could overwrite any store's logo, any product's images and
  * any merchant's reel video. `chat/**` had no content-type restriction at all.
  *
- * Current posture: writes to stores/products/reels/chat are CONTAINED (denied
- * outright), because path ids are backend UUIDs that Storage rules cannot tie
- * to `request.auth.uid`. `avatars/{uid}` is the one path where the id
- * namespaces genuinely match, so it keeps a real ownership check.
+ * Current posture: ALL writes are CONTAINED (denied outright) — stores/,
+ * products/, reels/, chat/ AND avatars/. Path ids are backend UUIDs, and the
+ * project has no trustworthy server-managed document binding them to
+ * `request.auth.uid`, so ownership cannot be proven. (Storage Rules *can* read
+ * Firestore via firestore.get()/exists(); what is missing is a trusted mapping
+ * to read, not the capability.)
+ *
+ * `avatars/**` is denied too, decided in the Phase 1 review. It is NOT an
+ * ownership check: the avatar feature does not use Firebase Storage at all.
+ * `avatar_url` is a backend-owned Postgres column served by
+ * AccountsController/UsersController; Flutter only reads it and renders it, and
+ * there is no client upload to `avatars/`. Any future avatar upload must go
+ * through a backend-owned endpoint so the server performs the ownership check.
+ *
+ * Reads: `stores/`, `products/`, `reels/` and `avatars/` stay publicly readable
+ * so objects already in the bucket keep rendering. Only `chat/` reads are
+ * denied, being private content.
  */
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';

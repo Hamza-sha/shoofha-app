@@ -56,13 +56,13 @@ instead of silently exposing everyone's messages.
 **Permanently fixed** (no follow-up needed):
 - Anonymous Firebase authentication — removed entirely, guarded by test.
 - `users/{userId}` Firestore access — now genuine self-access (namespaces match).
-- `avatars/**` Storage — all writes denied (review decision; see §11 C-2).
+- `avatars/**` Storage — all writes denied (review decision; see §11 C-4).
 - Placeholder Stripe secrets in .NET — replaced with fail-closed 503s.
 - Client-fabricated order numbers — removed.
 
 **Contained only** (needs an owner decision to resolve):
 - Firestore chat / messages / notifications — denied outright.
-- Firebase Storage writes for stores / products / reels / chat — denied outright.
+- Firebase Storage writes for stores / products / reels / chat / avatars — denied outright.
 - Electronic payments — gated off in the UI and unable to initialize.
 
 ---
@@ -99,7 +99,7 @@ instead of silently exposing everyone's messages.
 
 ### Tests & docs
 
-`firebase-tests/` (harness, 50 rules tests, README), `test/security/` (3 Dart suites, 29 tests),
+`firebase-tests/` (harness, 53 rules tests, README), `test/security/` (3 Dart suites, 36 tests),
 `docs/remediation/*`, `.gitignore` (node_modules and emulator debug logs).
 
 ---
@@ -142,10 +142,10 @@ All commands below were executed in this environment. Raw results, not summaries
 |---|---|
 | `flutter pub get` | Success (implicit via test runs) |
 | `flutter analyze` | **20 issues — identical to baseline. 0 new.** None in any file changed here. All pre-existing: `avoid_print` in `auth_api.dart`, unused imports, `unnecessary_import`, `use_build_context_synchronously`. |
-| `flutter test` | **58/58 passed** — 29 pre-existing + 29 new security tests |
+| `flutter test` | **58/58 passed** — 29 pre-existing + 29 new security tests — *original run; now 65/65 after the review additions, see §11* |
 | `flutter test test/security/` | **29/29 passed** (3 anonymous-auth + 13 payment + 13 gates) |
 | `cd firebase-tests && npm install` | 130 packages, success |
-| `cd firebase-tests && npm test` | **50/50 passed** (26 Firestore + 24 Storage) against live emulators |
+| `cd firebase-tests && npm test` | **50/50 passed** (26 Firestore + 24 Storage) against live emulators — *this was the original suite; it is now 53/53 after the review additions, see §11* |
 | `cd shoofha-dotnet && dotnet build` | **Build succeeded, 0 errors, 1 warning** (`CS8601` at `OrdersController.cs:295` — pre-existing DTO mapping, unrelated, merely shifted by +14 lines) |
 | `cd shoofha-dotnet.Tests && dotnet test` | **137 passed, 1 failed, 138 total** |
 
@@ -153,10 +153,14 @@ All commands below were executed in this environment. Raw results, not summaries
 
 Both new suites were run against the **baseline** code to prove they detect the real defects:
 
-| Suite | Against baseline `3de2096` | After fix |
+These figures measure the **original Phase 1 suites, before the review additions**. They are
+deliberately not restated against the current 53 / 36 totals — the later tests were written after
+the fix and were never run against baseline, so folding them in would overstate the measurement.
+
+| Suite (original size) | Against baseline `3de2096` | After fix |
 |---|---|---|
-| `test/security/no_anonymous_auth_test.dart` | **0 passed / 3 failed** | 3/3 pass |
-| `firebase-tests` (rules) | **22 passed / 28 failed** | 50/50 pass |
+| `test/security/no_anonymous_auth_test.dart` (3 tests) | **0 passed / 3 failed** | 3 / 3 pass |
+| `firebase-tests` rules suite (50 tests) | **22 passed / 28 failed** | 50 / 50 pass |
 
 Reproduce the rules result:
 
@@ -208,7 +212,7 @@ warning) and correctly produced `bin/Debug/net8.0/`. The owner should re-run `do
 | 10 | Incomplete electronic payment clearly disabled | **PASS** | Visa row disabled with Arabic reason |
 | 11 | No fake success in modified paths | **PASS** | Typed exceptions replace bare `false`; fake order id removed |
 | 12 | `flutter analyze` adds no new errors | **PASS** | 20 before, 20 after, none in changed files |
-| 13 | Relevant tests pass | **PASS** | Flutter 58/58; rules 50/50; .NET 137/138 (1 pre-existing infra) |
+| 13 | Relevant tests pass | **PASS** | Current: Flutter 65/65; rules 53/53; .NET 137/138 (1 pre-existing infra) |
 | 14 | No new secrets in git | **PASS** | Scan of changed files returns only doc text and prefix-validators |
 | 15 | Phase 1 report complete | **PASS** | This document + baseline findings |
 | 16 | Small, comprehensible commits | **PASS** | 8 commits, one concern each |

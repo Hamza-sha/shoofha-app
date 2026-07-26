@@ -16,6 +16,11 @@ and [`docs/remediation/PHASE_1_BASELINE_FINDINGS.md`](../remediation/PHASE_1_BAS
   Firebase rules would pass, making every install an authorized identity. Removed from three call
   sites (startup + two catch-block fallbacks); `ensureSignedIn()` deleted. Guarded by
   `test/security/no_anonymous_auth_test.dart`.
+  **Legacy sessions are also cleaned up:** removing the sign-in call stops *new* anonymous
+  sessions, but Firebase persists the token on device, so `clearLegacyAnonymousSession()` runs at
+  startup and signs out an anonymous session left behind by an older build. It signs out **only**
+  anonymous users — a real (phone / email / Google) user is never signed out — never creates a
+  session, and never blocks startup if it fails.
 - **Firestore fail-closed** (P0-SEC-001). `chats/**`, `conversations/**`, `notifications/**` denied;
   `users/{userId}` restricted to self-access (was readable by every signed-in user).
 - **Firebase Storage fail-closed** (P0-SEC-003). Writes to `stores/`, `products/`, `reels/` and all
@@ -35,10 +40,15 @@ and [`docs/remediation/PHASE_1_BASELINE_FINDINGS.md`](../remediation/PHASE_1_BAS
 - **Capability gates** (`lib/core/config/feature_gates.dart`): `electronicPaymentsEnabled`,
   `firebaseChatEnabled`, `directFirebaseUploadsEnabled` — all `false`; `cashOnDeliveryEnabled` true.
   Compile-time, deliberately not Remote Config, each paired with an independent server/rules denial.
-- **Tests:** `firebase-tests/` — 50 emulator rules tests (**28 of which fail against the baseline
-  rules**, proving the exposure was real). `test/security/` — 29 Dart tests. `flutter test` 58/58.
+- **Tests (current):** `firebase-tests/` — **53/53** emulator rules tests (26 Firestore + 27
+  Storage). `test/security/` — **36/36** Dart tests. `flutter test` **65/65**.
   `flutter analyze` unchanged at 20 pre-existing issues. `dotnet build` succeeds;
   `dotnet test` 137/138 (the one failure is a pre-existing SignalR test needing Postgres).
+- **Red-to-Green evidence (historical, original Phase 1 suite before the review additions):**
+  the original 50-test rules suite had **28 failures** against the baseline `3de2096` rules, and
+  the 3-test anonymous-auth guard had **3 failures** against the baseline Flutter code. Those
+  figures measure the original suites and are deliberately not restated against the current
+  53/36 totals, which include tests added during code review.
 - **Chat is unavailable in-app** as a direct, accepted consequence — it shows an explicit Arabic
   message rather than a spinner.
 - **CRITICAL OWNER ACTIONS:** the new rules are **not deployed**, so the live project is still

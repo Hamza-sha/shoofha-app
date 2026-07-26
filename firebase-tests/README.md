@@ -42,8 +42,10 @@ cd firebase-tests && npm run test:watch
 
 ```
 Test Files  2 passed (2)
-     Tests  50 passed (50)
+     Tests  53 passed (53)
 ```
+
+(26 Firestore + 27 Storage.)
 
 ## Why so many tests assert *denial*
 
@@ -53,9 +55,14 @@ UID from an unrelated namespace, and no mapping exists between them anywhere in 
 codebase. A `request.auth.uid in resource.data.participants` rule would compare two
 unrelated identifiers — it would look secure while proving nothing.
 
-So Firestore chat/messages/notifications and Storage writes under
-`stores/`, `products/`, `reels/`, `chat/` are denied for **everyone**, including genuine
-participants. One test states this explicitly:
+To be precise about the mechanism: Storage Rules **can** read Firestore via
+`firestore.get()` / `firestore.exists()`. What is missing is a trustworthy,
+**server-managed** mapping document to read — a client-writable one would let a user
+grant themselves ownership. The blocker is the absent identity binding, not the platform.
+
+So Firestore chat/messages/notifications and **all** Storage writes — `stores/`,
+`products/`, `reels/`, `chat/` and `avatars/` — are denied for **everyone**, including
+genuine participants. One test states this explicitly:
 
 > `a signed-in user cannot read a chat they are a participant of either`
 
@@ -63,18 +70,26 @@ That test is a deliberate tripwire. If it ever starts failing, containment has b
 lifted — either intentionally (good, update the test alongside the rules) or by accident
 (bad, you have just reopened P0-SEC-001).
 
-`avatars/{uid}` is the one path that keeps a real ownership check, because the path
-segment *is* the Firebase UID, so the comparison is between matching namespaces.
+`avatars/**` is denied too. That is **not** an ownership check — the avatar feature does
+not use Firebase Storage at all. `avatar_url` is a backend-owned Postgres column served by
+`AccountsController` / `UsersController`; Flutter only reads and renders it, and nothing
+uploads to `avatars/`. Reads stay public so objects already in the bucket keep rendering,
+and any future avatar upload must go through a backend-owned endpoint.
 
 ## Verified regression value
 
-Run against the pre-fix rules from baseline commit `3de2096`, **28 of these 50 tests fail**:
+Measured on the **original Phase 1 rules suite (50 tests), before the review additions**:
+run against the pre-fix rules from baseline commit `3de2096`, **28 of those 50 failed**.
 
 ```bash
 git stash push firestore.rules storage.rules   # revert rules to baseline
-cd firebase-tests && npm test                  # 28 failed | 22 passed
+cd firebase-tests && npm test                  # 28 failed | 22 passed  (50-test suite)
 cd .. && git stash pop                         # restore the fixed rules
 ```
+
+The suite has since grown to **53** tests (the review added avatar create/update/delete
+coverage). The 28/50 figure is the historical red-to-green measurement for the original
+suite and is deliberately not restated against the current total.
 
 That is the measured evidence that the baseline rules allowed cross-account chat reads,
 message tampering, cross-user notification reads, cross-user profile reads, and
