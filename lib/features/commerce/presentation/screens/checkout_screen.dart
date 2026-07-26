@@ -16,6 +16,7 @@ import 'package:shoofha/features/commerce/presentation/screens/order_success_scr
 import 'package:shoofha/core/api/order_api.dart';
 import 'package:shoofha/core/services/stripe_service.dart';
 import 'package:shoofha/core/api/coupon_api.dart';
+import 'package:shoofha/core/config/feature_gates.dart';
 import 'package:shoofha/core/auth/guest_guard.dart';
 import 'package:shoofha/core/localization/app_localizations.dart';
 
@@ -127,10 +128,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
     super.dispose();
   }
 
-  String _generateOrderId() {
-    final ms = DateTime.now().millisecondsSinceEpoch;
-    return 'SH-$ms';
-  }
+  // _generateOrderId() removed: it fabricated an 'SH-<millis>' order number
+  // that was shown to the user as if it were a real order id when the server
+  // response lacked one. Order identifiers now come only from the backend.
 
   Future<void> _applyCoupon() async {
     final code = _couponCtrl.text.trim();
@@ -264,6 +264,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
             .toList();
 
         // 1. If Visa, present Stripe payment sheet for THIS store's subtotal.
+        //    Throws PaymentUnavailableException while payments are contained;
+        //    that propagates to the catch below and is shown to the user. No
+        //    order is created in that case.
         if (_paymentMethod == PaymentMethod.visa) {
           final paid = await StripeService.presentPaymentSheet(
             storeId: storeId,
@@ -288,7 +291,17 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
               _paymentMethod == PaymentMethod.visa ? 'stripe' : 'cod',
         );
 
-        final orderId = (res['order_number'] ?? _generateOrderId()).toString();
+        // Use the server's identifier only. Falling back to a client-generated
+        // 'SH-<millis>' here showed the user a fabricated order number that
+        // matched no database row (CLAUDE.md: never present frontend-generated
+        // ids as real database ids). If the server returned neither, that is a
+        // contract failure and must surface as an error, not a pretty fake.
+        final orderId = (res['order_number'] ?? res['id'])?.toString();
+        if (orderId == null || orderId.isEmpty) {
+          throw Exception(
+            'لم يُرجع الخادم رقم الطلب. لم يتم تأكيد الطلب.',
+          );
+        }
         placedOrderIds.add(orderId);
         placedTotal += (res['total'] as num?)?.toDouble() ?? 0.0;
 
@@ -348,6 +361,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
   /// we never leak `Exception:`, `ApiException(500): ...` or stack frames
   /// into the snackbar. Maps known backend codes to specific guidance.
   String _friendlyCheckoutError(Object e) {
+    // Containment already carries a finished, user-presentable Arabic
+    // sentence — pass it through rather than flattening it into a generic
+    // "unexpected error", which would hide *why* payment is unavailable.
+    if (e is PaymentUnavailableException) {
+      return e.message;
+    }
+
     final s = e.toString();
     if (s.contains('403') || s.contains('غير موثّق') || s.contains('التوثيق')) {
       return 'store_not_verified';
@@ -761,11 +781,20 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
                                 },
                               ),
                               SizedBox(height: h * 0.010),
+                              // P0-PAY-CONTAINMENT: electronic payment is
+                              // disabled until the payment cycle is complete.
+                              // The row stays visible but non-selectable and
+                              // states why, so the option cannot be tapped into
+                              // a dead end (previously it 404'd and silently
+                              // did nothing).
                               _ChoiceRow(
                                 icon: Icons.credit_card,
                                 title: 'Visa / MasterCard',
-                                subtitle: AppLocalizations.of(context).tr('secure_stripe_payment'),
-                                enabled: true,
+                                subtitle: FeatureGates.electronicPaymentsEnabled
+                                    ? AppLocalizations.of(context)
+                                        .tr('secure_stripe_payment')
+                                    : 'الدفع الإلكتروني غير متاح حالياً',
+                                enabled: FeatureGates.electronicPaymentsEnabled,
                                 selected: _paymentMethod == PaymentMethod.visa,
                                 onTap: () {
                                   setState(() {

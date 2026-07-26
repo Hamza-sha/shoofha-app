@@ -39,7 +39,10 @@ Future<void> main() async {
       CrashlyticsService.initialize(),
       AppCheckService.initialize(),
       RemoteConfigService.initialize(),
-      StripeService.init('pk_test_placeholder'),
+      // P0-PAY-CONTAINMENT: no key literal here. StripeService.init() reads
+      // the key from --dart-define and refuses to initialize without a valid
+      // one, so a release build can never come up on a placeholder.
+      StripeService.init(),
       GoogleAuthService.initialize(),   // ✅ Required for google_sign_in v7
       // NOTE(P0-SEC-002): no anonymous Firebase sign-in here. It previously
       // ran on every launch purely to satisfy `request.auth != null` in the

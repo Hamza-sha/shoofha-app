@@ -27,7 +27,19 @@ namespace Shoofha.WebApi.Controllers
         {
             var json = await new StreamReader(HttpContext.Request.Body).ReadToEndAsync();
             var signatureHeader = Request.Headers["Stripe-Signature"];
-            var webhookSecret = _config["Stripe:WebhookSecret"] ?? "whsec_placeholder";
+
+            // P0-PAY-CONTAINMENT: refuse to process webhooks when no real
+            // signing secret is configured. The previous "whsec_placeholder"
+            // fallback meant signature verification ran against a known,
+            // attacker-guessable constant — a forged payment_intent.succeeded
+            // could mark arbitrary orders as paid. Reject outright instead.
+            var webhookSecret = _config["Stripe:WebhookSecret"];
+            if (string.IsNullOrWhiteSpace(webhookSecret) ||
+                webhookSecret.Contains("placeholder"))
+            {
+                Console.WriteLine("[STRIPE] Webhook rejected: signing secret is not configured.");
+                return StatusCode(503);
+            }
 
             try
             {
