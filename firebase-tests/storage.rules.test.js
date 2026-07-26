@@ -140,32 +140,84 @@ describe('chat attachments — fully contained', () => {
   });
 });
 
-describe('avatars — real ownership check retained', () => {
-  test('avatar upload allowed to its verified owner', async () => {
-    await assertSucceeds(
+describe('avatars — contained (Option B, decided in Phase 1 review)', () => {
+  // The avatar feature does not use Firebase Storage: `avatar_url` is a
+  // backend-owned string column served by AccountsController/UsersController,
+  // and nothing in the app writes to this path. The earlier create-only rule
+  // was rejected in review as a dead end (upload once, never update or
+  // delete), so writes are denied outright. Reads stay public so any objects
+  // already in the bucket keep rendering.
+  //
+  // Note both create AND update are asserted below. Storage distinguishes
+  // them by whether the object already exists, and a `write: if false` rule
+  // must cover both — a create-only rule would have let the first upload
+  // through, which is exactly what this decision reverses.
+
+  test('owner create denied', async () => {
+    await assertFails(
       uploadBytes(ref(alice(), `avatars/${FIREBASE_UID_ALICE}/me.jpg`), small, JPEG),
     );
   });
 
-  test('PNG avatar also allowed for the owner', async () => {
-    await assertSucceeds(
+  test('owner create denied for PNG too (not a MIME issue)', async () => {
+    await assertFails(
       uploadBytes(ref(alice(), `avatars/${FIREBASE_UID_ALICE}/me.png`), small, PNG),
     );
   });
 
-  test("a user cannot upload into another user's avatar folder", async () => {
+  test('non-owner create denied', async () => {
     await assertFails(
       uploadBytes(ref(mallory(), `avatars/${FIREBASE_UID_ALICE}/evil.jpg`), small, JPEG),
     );
   });
 
-  test('unauthenticated avatar upload denied', async () => {
+  test('unauthenticated create denied', async () => {
     await assertFails(
       uploadBytes(ref(anon(), `avatars/${FIREBASE_UID_ALICE}/x.jpg`), small, JPEG),
     );
   });
 
-  test('oversized avatar denied', async () => {
+  test('owner update denied (object seeded behind the rules)', async () => {
+    // Seed with rules disabled so this exercises the UPDATE path — an object
+    // already exists at the destination.
+    const path = `avatars/${FIREBASE_UID_ALICE}/existing.jpg`;
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await uploadBytes(ref(ctx.storage(), path), small, JPEG);
+    });
+    await assertFails(uploadBytes(ref(alice(), path), small, JPEG));
+  });
+
+  test('non-owner update denied', async () => {
+    const path = `avatars/${FIREBASE_UID_ALICE}/existing2.jpg`;
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await uploadBytes(ref(ctx.storage(), path), small, JPEG);
+    });
+    await assertFails(uploadBytes(ref(mallory(), path), small, JPEG));
+  });
+
+  test('owner delete denied', async () => {
+    const path = `avatars/${FIREBASE_UID_ALICE}/todelete.jpg`;
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await uploadBytes(ref(ctx.storage(), path), small, JPEG);
+    });
+    await assertFails(deleteObject(ref(alice(), path)));
+  });
+
+  test('non-owner delete denied', async () => {
+    const path = `avatars/${FIREBASE_UID_ALICE}/todelete2.jpg`;
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await uploadBytes(ref(ctx.storage(), path), small, JPEG);
+    });
+    await assertFails(deleteObject(ref(mallory(), path)));
+  });
+
+  test('SVG denied', async () => {
+    await assertFails(
+      uploadBytes(ref(alice(), `avatars/${FIREBASE_UID_ALICE}/x.svg`), small, SVG),
+    );
+  });
+
+  test('oversized file denied', async () => {
     await assertFails(
       uploadBytes(
         ref(alice(), `avatars/${FIREBASE_UID_ALICE}/huge.jpg`),
@@ -175,23 +227,12 @@ describe('avatars — real ownership check retained', () => {
     );
   });
 
-  test('SVG avatar denied (MIME allowlist, not image/* wildcard)', async () => {
-    await assertFails(
-      uploadBytes(ref(alice(), `avatars/${FIREBASE_UID_ALICE}/x.svg`), small, SVG),
-    );
-  });
-
-  test('overwriting an existing avatar object is denied (no clobber)', async () => {
-    const path = `avatars/${FIREBASE_UID_ALICE}/fixed.jpg`;
-    await assertSucceeds(uploadBytes(ref(alice(), path), small, JPEG));
-    // Second write to the SAME object must fail: create-only.
-    await assertFails(uploadBytes(ref(alice(), path), small, JPEG));
-  });
-
-  test('avatar delete denied', async () => {
-    const path = `avatars/${FIREBASE_UID_ALICE}/todelete.jpg`;
-    await assertSucceeds(uploadBytes(ref(alice(), path), small, JPEG));
-    await assertFails(deleteObject(ref(alice(), path)));
+  test('existing avatar objects remain publicly readable', async () => {
+    const path = `avatars/${FIREBASE_UID_ALICE}/public.jpg`;
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await uploadBytes(ref(ctx.storage(), path), small, JPEG);
+    });
+    await assertSucceeds(getDownloadURL(ref(anon(), path)));
   });
 });
 

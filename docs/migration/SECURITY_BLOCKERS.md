@@ -22,6 +22,10 @@ Verified: both files are **git-ignored and have never been committed to git hist
 
 **Why containment and not participant-scoped rules:** chat `participants` store backend PostgreSQL UUIDs while `request.auth.uid` is a Firebase UID, and no mapping exists anywhere in the repo. A participant rule would compare unrelated identifiers.
 
+To be precise about the mechanism (corrected during the Phase 1 code review): Storage Rules **can** read Firestore via `firestore.get()` / `firestore.exists()`, so a cross-service lookup is technically available. The blocker is that the project has no trustworthy, **server-managed** mapping document binding a Firebase UID to the backend user/store/product/conversation UUIDs it owns. A lookup is only as trustworthy as the document it reads, and a client-writable mapping would let a user grant themselves ownership. With no server-owned binding to consult, there is no trusted basis for an ownership proof — the blocker is a missing identity binding, not a platform limitation.
+
+`avatars/**` writes are denied as well: `avatar_url` is a backend-owned Postgres column and nothing in the app writes to that Storage path.
+
 **Action required by owner:**
 1. **Deploy the rules** — `firebase deploy --only firestore:rules,storage`. Until this runs the live project is still on the old open rules and the exposure is unchanged.
 2. **Disable the Anonymous provider** in the Firebase console.

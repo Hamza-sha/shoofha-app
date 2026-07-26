@@ -4,7 +4,11 @@ _Last updated: 2026-07-26. Latest gate: **PHASE 1 — P0 SECURITY CONTAINMENT (a
 
 ## Milestone PHASE 1 — P0 Security Containment (AWAITING OWNER REVIEW — 2026-07-26)
 
-Branch `fix/p0-security-containment-01`, from baseline `3de2096`. **Not pushed, no PR, not merged.**
+Branch `fix/p0-security-containment-01`, from baseline `3de2096`.
+**Status: pushed to GitHub; [Draft PR #1](https://github.com/Hamza-sha/shoofha-app/pull/1) is open
+for review. NOT merged. Firebase rules NOT deployed. `main` unchanged.**
+First review returned REQUEST CHANGES — KEEP AS DRAFT; those findings are addressed in the
+`fix(review)` commit on the same branch and the PR remains a draft awaiting a second review.
 Full detail: [`docs/remediation/PHASE_1_SECURITY_REPORT.md`](../remediation/PHASE_1_SECURITY_REPORT.md)
 and [`docs/remediation/PHASE_1_BASELINE_FINDINGS.md`](../remediation/PHASE_1_BASELINE_FINDINGS.md).
 
@@ -15,8 +19,9 @@ and [`docs/remediation/PHASE_1_BASELINE_FINDINGS.md`](../remediation/PHASE_1_BAS
 - **Firestore fail-closed** (P0-SEC-001). `chats/**`, `conversations/**`, `notifications/**` denied;
   `users/{userId}` restricted to self-access (was readable by every signed-in user).
 - **Firebase Storage fail-closed** (P0-SEC-003). Writes to `stores/`, `products/`, `reels/` and all
-  of `chat/` denied. `avatars/{uid}` keeps a genuine ownership check, hardened with a MIME allowlist
-  (no SVG), create-only, no delete. Public reads of storefront assets retained.
+  of `chat/` denied. `avatars/**` writes also denied (review decision — the avatar URL is a
+  backend-owned Postgres column and nothing writes to that Storage path). Public reads of
+  storefront assets retained so existing images keep rendering.
 - **Why containment instead of participant rules:** chat `participants` hold backend PostgreSQL
   UUIDs while `request.auth.uid` is a Firebase UID, and **no mapping exists anywhere in the repo**.
   A participant rule would compare unrelated identifiers — security theatre. Resolving this needs an
@@ -39,8 +44,6 @@ and [`docs/remediation/PHASE_1_BASELINE_FINDINGS.md`](../remediation/PHASE_1_BAS
 - **CRITICAL OWNER ACTIONS:** the new rules are **not deployed**, so the live project is still
   running the old open rules; the Firebase **Anonymous provider** is likely still enabled in the
   console; the service-account key still needs rotation.
-
-## Milestone UX2A — Design System & Core Navigation Redesign (PASS)
 
 ## Milestone UX2A — Design System & Core Navigation Redesign (PASS — 2026-07-21)
 

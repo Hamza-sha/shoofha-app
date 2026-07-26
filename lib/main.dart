@@ -23,6 +23,7 @@ import 'package:shoofha/core/services/analytics_service.dart';
 import 'package:shoofha/core/services/remote_config_service.dart';
 import 'package:shoofha/core/services/app_check_service.dart';
 import 'package:shoofha/core/services/google_auth_service.dart';
+import 'package:shoofha/core/services/firebase_auth_service.dart';
 import 'package:shoofha/firebase_options.dart';
 
 Future<void> main() async {
@@ -33,6 +34,16 @@ Future<void> main() async {
       options: DefaultFirebaseOptions.currentPlatform,
     );
     FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+
+    // P0-SEC-002 follow-up: sign out any anonymous session left behind by an
+    // older build. Removing signInAnonymously() stops new ones, but Firebase
+    // persists the token on device, so an upgrading user would otherwise keep
+    // a valid anonymous identity indefinitely.
+    //
+    // Runs BEFORE the services below, since they may read Firebase identity.
+    // Awaited separately rather than inside the Future.wait for that ordering.
+    // It never throws and never blocks startup.
+    await FirebaseAuthService.clearLegacyAnonymousSession();
 
     // Initialize Firebase services in parallel where possible
     await Future.wait([

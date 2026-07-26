@@ -103,9 +103,9 @@ Two facts make this containment **low-risk rather than feature-destroying**:
 | **Evidence** | Every write rule is `isSignedIn()` plus a MIME/size check only — no ownership predicate at all. `chat/**` write additionally has **no content-type restriction** (`:55` checks size only), allowing arbitrary file types including HTML/SVG served from a trusted bucket domain. `chat/**` read is any signed-in user. |
 | **Root cause** | Same identity gap as P0-SEC-001: `storeId`/`productId`/`conversationId` in the path are backend UUIDs, unverifiable from `request.auth.uid`. |
 | **Security impact** | Any signed-in party can overwrite any store's logo, any product's images, and any merchant's reel videos (brand defacement, offensive-content injection into a storefront), read all chat attachments, and upload arbitrary content types under the project's trusted domain. With P0-SEC-002 this is open to anyone with the app. |
-| **Minimal safe fix** | Deny all writes to `stores/**`, `products/**`, `reels/**`, `chat/**`. Keep `avatars/{userId}` write only where `request.auth.uid == userId` (the one path where the id namespaces genuinely match a Firebase UID), hardened with an explicit MIME allowlist. Deny `chat/**` reads. Default-deny everything else. |
+| **Minimal safe fix** | Deny all writes to `stores/**`, `products/**`, `reels/**`, `chat/**`. Deny `chat/**` reads. Default-deny everything else. *(Amended after the Phase 1 code review: `avatars/**` writes are denied too — see the correction note below.)* |
 | **Final target fix** | Server-issued signed upload URLs from .NET (or continue with the existing authenticated REST upload endpoint), with server-side MIME/size validation and ownership checks. |
-| **Required tests** | Emulator: unauthenticated upload denied; non-owner store upload denied; non-owner product upload denied; reel upload denied; invalid MIME denied; oversized image denied; oversized video denied; unauthorized chat attachment denied; avatar upload allowed for its own UID and denied for another UID; unknown path denied. |
+| **Required tests** | Emulator: unauthenticated upload denied; non-owner store upload denied; non-owner product upload denied; reel upload denied; invalid MIME denied; oversized image denied; oversized video denied; unauthorized chat attachment denied; avatar create/update/delete denied for owner and non-owner alike; existing avatar objects still publicly readable; unknown path denied. |
 | **Rollback risk** | **Very low.** `FirebaseStorageService` has zero callers in `lib/`; real uploads use `UploadApi` → REST. No user-visible behaviour changes. |
 | **Owner decision required** | No — containment is safe. Signed-upload design is Phase 2+. |
 
@@ -146,6 +146,40 @@ Two facts make this containment **low-risk rather than feature-destroying**:
 - No Firebase service-account JSON tracked by git (confirmed previously in SECURITY_BLOCKERS #2; rotation remains an owner action).
 - No alternative/legacy Firestore rules file beyond `firestore.rules`.
 - No Firestore write to `notifications` or `users` from the Flutter client — those collections are open but unused.
+
+## Correction issued after the Phase 1 code review (2026-07-26)
+
+Two statements in the original version of this document were wrong or became outdated. They are
+corrected here rather than silently rewritten, so the record of what changed is preserved.
+
+**C-1 — Storage Rules *can* read Firestore.**
+An earlier revision of this document and of `storage.rules` claimed that Firebase Storage Rules
+"cannot query Firestore". **That is incorrect.** Storage Rules support `firestore.get()` and
+`firestore.exists()`, so a cross-service lookup is technically available.
+
+The corrected reasoning, which does **not** change the fail-closed decision:
+
+> Storage Rules can read Firestore documents, but the project does not currently contain a
+> trustworthy, server-managed mapping document linking a Firebase UID to the backend
+> user / store / product / conversation UUIDs it owns. A lookup is only as trustworthy as the
+> document it reads, and a client-writable mapping would be worthless — a user could simply grant
+> themselves ownership. With no server-owned mapping to consult, there is no trusted source on
+> which the rules can base an ownership proof, so containment stands.
+
+The same applies to the Firestore rules: the blocker is the **absence of a server-managed identity
+binding**, not a platform limitation.
+
+**C-2 — `avatars/**` is now fully contained (Option B).**
+The original fix kept a create-only write rule on `avatars/{userId}`, reasoning that the path
+segment is a Firebase UID so ownership is genuinely provable there. Review correctly rejected
+create-only as a dead end: a user could upload once and then never change or delete their picture.
+
+Re-investigation showed the feature does not use Firebase Storage at all — `avatar_url` is a
+backend-owned string column (`Accounts.AvatarUrl` / `Users.AvatarUrl`, served by
+`AccountsController` / `UsersController`); Flutter only reads it and renders it via `NetworkImage`,
+and posts it back as a plain string (`lib/core/api/account_api.dart:46`). Nothing writes to the
+`avatars/` Storage path. **Decision: deny all avatar writes**; reads stay public so any existing
+objects keep rendering. Any future avatar upload goes through a backend-owned endpoint.
 
 ## Decision recorded before implementation
 

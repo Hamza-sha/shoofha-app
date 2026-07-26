@@ -1,7 +1,8 @@
 # Phase 1 — P0 Security Containment & Release Safety
 
 **Baseline commit:** `3de2096076492a9919ddfa3e04dd8c373fe4f884` (verified before any edit; working tree clean)
-**Branch:** `fix/p0-security-containment-01` (local only — not pushed, no PR)
+**Branch:** `fix/p0-security-containment-01` — pushed; [Draft PR #1](https://github.com/Hamza-sha/shoofha-app/pull/1) open for review. **Not merged. Rules not deployed. `main` unchanged.**
+**Review status:** first review returned REQUEST CHANGES — KEEP AS DRAFT. Those findings are addressed in the `fix(review)` commit; see §11.
 **Date:** 2026-07-26
 **Companion document:** [`PHASE_1_BASELINE_FINDINGS.md`](PHASE_1_BASELINE_FINDINGS.md) — pre-fix evidence table
 
@@ -42,7 +43,7 @@ instead of silently exposing everyone's messages.
 |---|---|---|---|
 | **P0-SEC-001** | **CONFIRMED** (broader) | `chats/**`, `conversations/**`, `notifications/**` read+write to any signed-in user; `users/**` readable by every signed-in user | **Contained** (fail-closed) |
 | **P0-SEC-002** | **CONFIRMED** (3 sites, not 1) | Anonymous sign-in at startup, plus two undocumented catch-block fallbacks | **Fixed permanently** |
-| **P0-SEC-003** | **CONFIRMED** (impact lower) | All Storage writes gated on `isSignedIn()` only, no ownership; `chat/**` had no MIME restriction | **Contained** (fail-closed); avatars genuinely fixed |
+| **P0-SEC-003** | **CONFIRMED** (impact lower) | All Storage writes gated on `isSignedIn()` only, no ownership; `chat/**` had no MIME restriction | **Contained** (fail-closed), including `avatars/**` |
 | **P0-PAY-CONTAINMENT** | **CONFIRMED** (worse) | `pk_test_placeholder` in startup; `sk_test_placeholder` / `whsec_placeholder` server fallbacks; Visa path 404s and is swallowed silently | **Contained**, secrets fail closed |
 | **A-2 (App Check)** | **PARTIAL FALSE POSITIVE** | App Check activation is real (Play Integrity / DeviceCheck), not cosmetic — but no token is ever enforced client- or server-side | Phase 2 |
 | **A-3 (uploads)** | **CONFIRMED** parity gap | `/upload/image`, `/upload/video` exist only in Python; no `UploadController` in .NET | Phase 2 |
@@ -55,7 +56,7 @@ instead of silently exposing everyone's messages.
 **Permanently fixed** (no follow-up needed):
 - Anonymous Firebase authentication — removed entirely, guarded by test.
 - `users/{userId}` Firestore access — now genuine self-access (namespaces match).
-- `avatars/{userId}` Storage — genuine ownership check, MIME allowlist, create-only, no delete.
+- `avatars/**` Storage — all writes denied (review decision; see §11 C-2).
 - Placeholder Stripe secrets in .NET — replaced with fail-closed 503s.
 - Client-fabricated order numbers — removed.
 
@@ -73,7 +74,7 @@ instead of silently exposing everyone's messages.
 | File | Why |
 |---|---|
 | `firestore.rules` | Deny `chats/**`, `conversations/**`, `notifications/**`. Restrict `users/{userId}` to self. Header documents *why* participant rules are not expressible and the two routes out. |
-| `storage.rules` | Deny writes to `stores/`, `products/`, `reels/`; deny `chat/**` entirely. Keep public reads of storefront assets so existing images still render. Harden `avatars/` with a MIME allowlist (no SVG), create-only semantics, no delete. |
+| `storage.rules` | Deny **all** writes — `stores/`, `products/`, `reels/`, `avatars/` — and deny `chat/**` entirely. Keep public reads of storefront assets so existing images still render. |
 | `firebase.json` | Added the `emulators` block — none existed, so rules tests had nothing to run against. |
 
 ### Flutter
@@ -113,6 +114,13 @@ Forced by the absent UID↔UUID mapping. Writing a participant rule would have b
 **D2 — Storage: deny writes rather than build a signed-upload endpoint.**
 The task forbids building an incomplete upload endpoint just to pass a test. An authenticated REST
 upload path already exists and is what the app actually uses.
+
+*Precision (corrected in review):* the blocker is **not** a platform limitation. Storage Rules can
+read Firestore via `firestore.get()` / `firestore.exists()`. What is missing is a trustworthy,
+**server-managed** mapping document binding a Firebase UID to the backend UUIDs it owns. A lookup is
+only as trustworthy as the document it reads, and a client-writable mapping would let a user grant
+themselves ownership. With no server-owned binding to consult, there is no trusted basis for an
+ownership proof.
 
 **D3 — Gates are compile-time constants, not Remote Config.**
 A remotely flippable flag could switch a payment path on without a matching server change. Remote
@@ -193,7 +201,7 @@ warning) and correctly produced `bin/Debug/net8.0/`. The owner should re-run `do
 | 3 | No blanket rule letting any signed-in user write to another store | **PASS** | `storage.rules`; 24 emulator tests |
 | 4 | Non-participant cannot read a conversation or message | **PASS** | Contained for all; verified |
 | 5 | User cannot read another user's notification | **PASS** | Denied outright |
-| 6 | Store/Product/Reel upload requires proven ownership **or is disabled** | **PASS** (disabled) | Writes denied; avatars keep a real check |
+| 6 | Store/Product/Reel upload requires proven ownership **or is disabled** | **PASS** (disabled) | All Storage writes denied, avatars included |
 | 7 | Emulator tests cover cross-account access | **PASS** | 50 tests, 28 of which fail on baseline |
 | 8 | No `pk_test_placeholder` at startup | **PASS** | `main.dart`; literal-scanner test |
 | 9 | Production will not run Stripe without valid config | **PASS** | `canInitializeStripe`; .NET 503s |
@@ -301,4 +309,76 @@ Review the full change set:
 git diff main...fix/p0-security-containment-01
 ```
 
-**Not pushed. No pull request opened. No merge performed.**
+Plus the review-response commit (see §11).
+
+**Pushed to GitHub. [Draft PR #1](https://github.com/Hamza-sha/shoofha-app/pull/1) open.
+No merge performed. No rules deployed. `main` unchanged.**
+
+---
+
+## 11. Phase 1 code-review response (2026-07-26)
+
+First review: **REQUEST CHANGES — KEEP AS DRAFT**. Five findings, all addressed in the single commit
+`fix(review): address phase-1 security review findings`.
+
+### C-1 — Doc status was stale
+`HANDOFF_CURRENT_STATE.md` still said *"Not pushed, no PR, not merged"*. Corrected to state the
+branch is pushed and Draft PR #1 is open, while remaining explicit that nothing is merged or
+deployed. A duplicated UX2A heading (introduced when the Phase 1 section was inserted) was removed.
+
+### C-2 — "Storage Rules cannot query Firestore" was factually wrong
+**The reviewer is correct and I was wrong.** Firebase Storage Rules **do** support `firestore.get()`
+and `firestore.exists()`. The claim appeared in `storage.rules` and in the report narrative.
+
+Corrected everywhere to the accurate reasoning: Storage Rules *can* read Firestore, but the project
+has no trustworthy, **server-managed** mapping document binding a Firebase UID to backend
+user/store/product/conversation UUIDs. A lookup is only as good as the document it reads, and a
+client-writable mapping would let a user grant themselves ownership. No trusted source exists, so
+ownership still cannot be proven — **the fail-closed decision is unchanged**, but it now rests on
+the real reason.
+
+### C-3 — Legacy anonymous sessions were not cleaned up
+Removing `signInAnonymously()` prevents **new** anonymous sessions, but Firebase persists the
+session token on device: a user upgrading from an older build would keep a valid anonymous identity
+indefinitely. Added `FirebaseAuthService.clearLegacyAnonymousSession()`, called after
+`Firebase.initializeApp()` and before the services that may read Firebase identity.
+
+Strictly scoped: signs out **only** when `currentUser.isAnonymous` is true; never signs out a real
+user; never creates a session; never logs a UID or token; never throws, so startup cannot be
+blocked. Returns a `LegacyAnonymousCleanupResult` enum rather than `void`/`bool` so a failure can
+never be read as a completed cleanup.
+
+Testability: the function takes an optional `AuthSessionGateway` abstraction exposing only
+`currentUserIsAnonymous` and `signOut()` — deliberately **no** sign-in method, so "cleanup cannot
+create a session" is a structural guarantee, not a convention. The real `FirebaseAuth` singleton is
+resolved lazily, so tests never touch a Firebase project.
+
+### C-4 — Avatar rules were create-only (a dead end)
+Review correctly rejected create-only: a user could upload once and then never update or delete.
+Chose **Option B — deny all avatar writes**, because re-investigation showed the feature does not
+use Firebase Storage at all. `avatar_url` is a backend-owned Postgres column
+(`Accounts.AvatarUrl` / `Users.AvatarUrl`, served by `AccountsController` / `UsersController`);
+Flutter only reads it and renders it via `NetworkImage`, posting it back as a plain string
+(`lib/core/api/account_api.dart:46`). Nothing writes to the `avatars/` Storage path.
+
+Reads stay public so existing objects keep rendering. Any future avatar upload goes through a
+backend-owned endpoint. Ten emulator tests now cover owner/non-owner create, update and delete, SVG,
+oversize, and continued public readability. The now-unreferenced `isSignedIn` / `isAllowedImage` /
+`underSize` helpers were removed rather than left as dead code, with a comment recording the MIME
+allowlist and size cap to reinstate alongside any future write rule.
+
+### C-5 — "fails the build" overstated (no CI exists)
+The project has no GitHub Actions workflow. The claim in `firebase_auth_service.dart` was corrected
+to *"fails when the Flutter test suite is run"*. No CI was added — that belongs to the release phase.
+
+### Verification after the review fixes
+
+| Command | Result |
+|---|---|
+| `git diff --check` | clean, exit 0 |
+| `flutter analyze` | **20 issues — unchanged from baseline, 0 new** |
+| `flutter test` | **65 / 65 passed** |
+| `flutter test test/security/` | **36 / 36 passed** (was 29; +7 cleanup tests) |
+| `cd firebase-tests && npm test` | **53 / 53 passed** (was 50; +3 net avatar tests) |
+| `dotnet build` | succeeded — 0 errors, 1 pre-existing warning |
+| `dotnet test` | **137 passed / 1 failed** — same pre-existing Postgres-dependent SignalR test |
