@@ -9,13 +9,33 @@
 | **Merge commit** | `e5e17d53a1597e7678c2247ee3ebea6bd7b4f738` |
 | **Branch** | `fix/p0-security-containment-01` — retained, not deleted |
 
-> **Merged is not deployed.** **Firebase rules deployment remains PENDING** — Phase 1 did not deploy
-> the new rules. **The currently deployed live rules have not been verified**, because the Firebase
-> CLI is unauthenticated and Console access was not used. **If** the live rules still match the
-> baseline repository rules, the confirmed exposure described below remains active. Deploying
-> requires `firebase deploy --only firestore:rules,storage --project shoofha-d4705`.
-> **Application deployment also remains PENDING.** Steps and blockers:
-> [`PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md`](PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md).
+> ### ✅ STATUS UPDATE — the rules ARE now deployed and verified
+>
+> This document was written **before** the rules were deployed. The rollout has
+> since completed. Verified actual state:
+>
+> | Item | State |
+> | --- | --- |
+> | Firestore rules | **deployed to `shoofha-d4705`, Console-verified** |
+> | Storage rules | **deployed, Console-verified** |
+> | Default bucket | **`shoofha-d4705.firebasestorage.app`**; no additional bucket found |
+> | Flutter security tests | **36 / 36 passed** |
+> | Emulator rules tests | **53 / 53 passed** |
+> | Live unprivileged Client SDK smoke tests | **13 / 13 passed** |
+> | Public product image reads | still work |
+> | Cross-user Firestore reads | denied |
+> | Direct Storage writes | denied |
+>
+> **The exposure described below is CLOSED in the live project.** Deploy
+> blockers 1–3 in the runbook are **closed**. The live rules are now security
+> controls and must not be weakened.
+>
+> **Still pending, unchanged:** no application build has been released; the
+> **Anonymous Auth provider is still enabled**; no Firebase user was deleted and
+> no token revoked; the service-account key is not yet rotated.
+>
+> Current state: [`../platform/HANDOFF_CURRENT_STATE.md`](../platform/HANDOFF_CURRENT_STATE.md),
+> [`PHASE_2_IDENTITY_API_PARITY_REPORT.md`](PHASE_2_IDENTITY_API_PARITY_REPORT.md).
 
 **Review status:** Round 1 REQUEST CHANGES → Round 2 SECURITY CODE PASS (doc fixes) → Round 3 APPROVED FOR MERGE. Round 1 findings are addressed in the `fix(review)` commit; see §11.
 **Date:** 2026-07-26
@@ -249,18 +269,30 @@ warning) and correctly produced `bin/Debug/net8.0/`. The owner should re-run `do
    **new** anonymous sign-ins; it does not by itself sign out existing sessions or revoke tokens.
    **Owner action** — sequence it after shipping the app build with `clearLegacyAnonymousSession()`;
    see the runbook §G.
-3. **The new rules are not deployed.** The repository is fixed, but **what the live Firebase
-   project is currently serving has not been verified** — the CLI is unauthenticated and the Console
-   was not checked. If the live rules still match the open baseline repository rules, the confirmed
-   exposure remains active. Verifying and backing up the live rulesets, then deploying, is the
-   highest-priority owner action.
+3. ~~**The new rules are not deployed.**~~ → **RESOLVED.** The rules were
+   deployed to `shoofha-d4705` and verified in the Firebase Console. Live
+   unprivileged Client SDK smoke tests passed **13/13**. The default bucket is
+   `shoofha-d4705.firebasestorage.app` and no additional bucket was found.
+   **This was the highest-priority item and it is closed.**
 4. **Firebase service-account keys still require rotation** (pre-existing, `SECURITY_BLOCKERS.md` #2).
-5. **Password mirroring into Firebase Auth persists** — a second credential store holding user
-   passwords. Deferred (touches login UX); recommended for Phase 2.
-6. **App Check is initialized but never enforced.** No client path attaches a token and .NET never
-   validates one, so it currently provides no protection.
-7. **`/upload/*` exists only in the Python service**, while Flutter targets the .NET base URL —
-   merchant image/video upload is likely broken independently of this work. Phase 2 parity.
+   → Phase 2 completed the **audit**: no key was ever committed to git history,
+   and the blast radius is a single Python service. Execution remains
+   owner-only: [`../runbooks/FIREBASE_SERVICE_ACCOUNT_ROTATION.md`](../runbooks/FIREBASE_SERVICE_ACCOUNT_ROTATION.md).
+5. ~~**Password mirroring into Firebase Auth persists.**~~ → **RESOLVED in
+   Phase 2.** `mirrorEmailSignup` / `mirrorEmailLogin` removed; the .NET API is
+   the only password store. Guarded by
+   `test/security/no_password_mirroring_test.dart`. Note the previously
+   *mirrored* Firebase user records still exist and are inert — deleting them is
+   an owner decision: [`../architecture/AUTH_IDENTITY_TARGET_STATE.md`](../architecture/AUTH_IDENTITY_TARGET_STATE.md).
+6. ~~**App Check is initialized but never enforced.**~~ → **Server-side
+   verification implemented in Phase 2** (27 tests) and the client now attaches
+   the token. Enforcement is deliberately **off** pending a staged rollout:
+   [`APP_CHECK_ENFORCEMENT_PLAN.md`](APP_CHECK_ENFORCEMENT_PLAN.md).
+7. ~~**`/upload/*` exists only in the Python service.**~~ → **CONFIRMED and
+   addressed in Phase 2.** No .NET upload route existed at all, so every
+   merchant upload was hitting a 404. An authorized .NET endpoint now exists
+   (43 tests) and Flutter was migrated to it. The storage destination remains an
+   owner decision: [`UPLOAD_SECURITY_REPORT.md`](UPLOAD_SECURITY_REPORT.md).
 8. **UI containment states were not visually verified on a device** (no device available here).
 9. **Pre-existing bug found, not fixed** (out of scope): `_friendlyCheckoutError` returns raw
    localization **keys** (`'store_not_verified'`) while `PremiumSnackBar` renders the string

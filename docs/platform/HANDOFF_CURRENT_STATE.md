@@ -1,6 +1,62 @@
 # HANDOFF — Current State
 
-_Last updated: 2026-07-26. Latest gate: **PHASE 1 — P0 SECURITY CONTAINMENT: MERGED**. Previous milestones below are unchanged and still current._
+_Last updated: 2026-07-26. Latest gate: **PHASE 2 — IDENTITY, API PARITY & RELEASE READINESS (in progress, local branch)**. Previous milestones below are unchanged and still current._
+
+## Milestone PHASE 2 — Identity, API parity & release readiness (**LOCAL BRANCH, NOT PUSHED**)
+
+Branch `phase2/identity-api-parity-release-readiness`, created from `2b93c9d`
+(== `origin/main`). **Nothing pushed, nothing merged, nothing deployed.**
+
+### Verified live Firebase state — Phase 1 rollout is COMPLETE
+
+The "not deployed / not verified" language that used to appear below is
+**superseded**. The actual, verified state is:
+
+| Item | Verified state |
+| --- | --- |
+| Firestore rules | **Deployed successfully** to `shoofha-d4705` and **verified in the Firebase Console** |
+| Storage rules | **Deployed successfully** and **verified in the Firebase Console** |
+| Default Storage bucket | **`shoofha-d4705.firebasestorage.app`** — confirmed |
+| Additional buckets | **None found** |
+| Flutter security tests | **36 / 36 passed** |
+| Firebase emulator rules tests | **53 / 53 passed** |
+| Live unprivileged Client SDK smoke tests | **13 / 13 passed** |
+| Public product image reads | still work |
+| Cross-user Firestore reads | denied |
+| Chats / conversations / messages / notifications | contained |
+| Direct Storage writes (stores, products, reels, avatars, chat) | denied |
+
+**Phase 1 deploy blockers 1–3 are CLOSED.** CLI authentication, live-ruleset
+verification/backup, and bucket verification were all completed during the
+Phase 1 rollout.
+
+The live rules are now **security controls**. They must not be weakened.
+
+### Still outstanding (unchanged by Phase 2)
+
+- **Application: NOT released.** No build has shipped.
+- **Anonymous Auth provider: STILL ENABLED.** Not disabled.
+- **No Firebase user deleted. No token revoked.**
+- **Service-account key: not rotated.** Audit complete; execution is owner-only.
+
+### Phase 2 status at a glance
+
+| Area | Status |
+| --- | --- |
+| Uploads | **.NET endpoint implemented + 43 tests**; storage destination is an owner decision |
+| Password mirroring | **removed**; backend is the only password store |
+| App Check | **server verification implemented + 27 tests**; enforcement **off** by default |
+| Card payments | correctness bugs fixed; **still gated off** — `PAYMENT_READINESS_REPORT.md` |
+| COD | **working and preserved** |
+| Chat | **contained**; ADR written, **owner decision required** |
+| Push notifications | .NET FCM was a mock reporting success; now **fails honestly**. Still not implemented |
+| CI | non-deploying workflow added locally |
+
+Reports: [`PHASE_2_BASELINE_VERIFICATION.md`](../remediation/PHASE_2_BASELINE_VERIFICATION.md),
+[`PHASE_2_IDENTITY_API_PARITY_REPORT.md`](../remediation/PHASE_2_IDENTITY_API_PARITY_REPORT.md),
+[`RELEASE_GATES.md`](../release/RELEASE_GATES.md).
+
+---
 
 ## Milestone PHASE 1 — P0 Security Containment (**MERGED** — 2026-07-26)
 
@@ -14,36 +70,39 @@ review rounds, using a merge commit (not squash) so the security and review hist
 | Baseline it started from | `3de2096` |
 | Branch | `fix/p0-security-containment-01` — retained, not deleted |
 
-### ⚠️ Merged ≠ deployed
+### ⚠️ HISTORICAL — superseded by the Phase 2 section above
 
-- **Firebase Rules: NOT deployed.** Phase 1 did not deploy the new rules. **The currently deployed
-  live rules have not been verified** — the Firebase CLI is unauthenticated and Console access was
-  not used. **If** the live rules still match the baseline repository rules, the confirmed exposure
-  remains active. Verifying and backing up the live rulesets is a blocker in the runbook.
-  Deploying requires `firebase deploy --only firestore:rules,storage --project shoofha-d4705`.
-- **Application: NOT deployed.** Releasing the merged build is a separate, explicit step. Note the
-  new chat-unavailable state, disabled Visa row and legacy anonymous-session cleanup all live in
-  that build — a rules-only deployment does not deliver them.
-- **Anonymous provider: NOT disabled** in the Firebase Console.
-- **Phase 2: NOT started.**
+> The subsection below described the state **at Phase 1 merge time**, when the
+> rules had been written but not yet deployed. **It is now out of date and is
+> retained only as history.**
+>
+> **The rules have since been deployed to `shoofha-d4705` and verified in the
+> Firebase Console. Deploy blockers 1–3 are CLOSED.** See the Phase 2 section
+> above for the verified current state.
+
+- ~~**Firebase Rules: NOT deployed.**~~ → **Deployed and Console-verified.**
+- **Application: still NOT released.** This remains true. Releasing the merged
+  build is a separate, explicit step. The chat-unavailable state, disabled Visa
+  row and legacy anonymous-session cleanup all live in that build — a rules-only
+  deployment does not deliver them.
+- **Anonymous provider: still NOT disabled** in the Firebase Console. Still true.
+- ~~**Phase 2: NOT started.**~~ → Phase 2 is in progress on a local branch.
 
 Still disabled by design: **Firestore chat**, **electronic payment (Visa/card)**, and
 **direct Firebase uploads**. COD is the only working payment path and is unaffected.
 
-Deployment is currently **BLOCKED** on three owner preconditions:
+Historical deploy preconditions, **all now closed**:
 
-1. **Firebase CLI is not authenticated** — deployment cannot run at all.
-2. **Live Firestore/Storage rulesets not verified or backed up** — what the live project currently
-   serves is unknown, so what a deploy would replace is unknown.
-3. **Actual default and additional Storage buckets not verified** — `firebase_options.dart`'s web
-   entry names `…appspot.com` while Android/iOS/`google-services.json` name
-   `…firebasestorage.app`. Bucket names do **not** auto-migrate between the old and new conventions,
-   so these are not interchangeable; the drift means either the web config is stale/placeholder or
-   an additional bucket exists, and that cannot be settled without inspecting the live project.
+1. ~~Firebase CLI is not authenticated~~ → **CLOSED**; deployment ran successfully.
+2. ~~Live Firestore/Storage rulesets not verified or backed up~~ → **CLOSED**;
+   verified in the Console.
+3. ~~Actual default and additional Storage buckets not verified~~ → **CLOSED**;
+   the default bucket is **`shoofha-d4705.firebasestorage.app`** and **no
+   additional bucket was found**. The `…appspot.com` entry in
+   `firebase_options.dart`'s **web** block is therefore a stale/placeholder
+   value, not a second live bucket — see `PHASE_2_IDENTITY_API_PARITY_REPORT.md`.
 
-Project ID consistency is **PASS** (`shoofha-d4705` everywhere). All three blockers are documented
-with exact steps in
-[`PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md`](../remediation/PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md).
+Project ID consistency is **PASS** (`shoofha-d4705` everywhere).
 
 Full detail: [`docs/remediation/PHASE_1_SECURITY_REPORT.md`](../remediation/PHASE_1_SECURITY_REPORT.md)
 and [`docs/remediation/PHASE_1_BASELINE_FINDINGS.md`](../remediation/PHASE_1_BASELINE_FINDINGS.md).
