@@ -282,19 +282,29 @@ class ApiClient {
     }
   }
 
+  /// [body] is optional because some DELETE endpoints identify the target in the
+  /// payload rather than the path — e.g. `DELETE /upload`, whose object key
+  /// embeds an account id and therefore should not travel in a URL where it
+  /// would land in proxy and server access logs.
   static Future<Map<String, dynamic>> delete(
     String path, {
     bool auth = true,
+    Map<String, dynamic>? body,
   }) async {
     final uri = Uri.parse('$baseUrl$path');
+    final encoded = body == null ? null : jsonEncode(body);
     try {
       final response = await _executeWithRetry(() async {
-        return await _client.delete(uri, headers: await _headers(auth: auth, path: path)).timeout(_timeout);
+        return await _client
+            .delete(uri, headers: await _headers(auth: auth, path: path), body: encoded)
+            .timeout(_timeout);
       });
       if (response.statusCode == 401 && auth) {
         final newToken = await refreshTokens();
         if (newToken != null) {
-          final retryResponse = await _client.delete(uri, headers: await _headers(auth: auth, path: path)).timeout(_timeout);
+          final retryResponse = await _client
+              .delete(uri, headers: await _headers(auth: auth, path: path), body: encoded)
+              .timeout(_timeout);
           if (retryResponse.statusCode == 204) return {'success': true};
           return _handleResponse(retryResponse, authSent: auth);
         } else {

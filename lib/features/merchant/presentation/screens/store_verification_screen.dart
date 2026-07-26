@@ -122,9 +122,20 @@ class _StoreVerificationScreenState extends State<StoreVerificationScreen> {
     try {
       // Upload docs in parallel — they're independent files and uploading
       // serially doubles wait time on slow connections.
+      // KYC purpose. The server currently refuses this with 503
+      // PRIVATE_STORAGE_NOT_CONFIGURED because the only configured storage
+      // destination is public and these files are a commercial register and a
+      // national ID. The refusal propagates to `_error` below and is shown to
+      // the merchant — it must never be swallowed into a fake success.
       final results = await Future.wait([
-        UploadApi.uploadImage(_commercialRegisterFile!),
-        UploadApi.uploadImage(_nationalIdFile!),
+        UploadApi.uploadImage(
+          _commercialRegisterFile!,
+          purpose: UploadPurpose.verificationDocument,
+        ),
+        UploadApi.uploadImage(
+          _nationalIdFile!,
+          purpose: UploadPurpose.verificationDocument,
+        ),
       ]);
       final commercialUrl = results[0];
       final idUrl = results[1];

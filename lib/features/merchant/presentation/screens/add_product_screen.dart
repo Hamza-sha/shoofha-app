@@ -138,7 +138,10 @@ class _AddProductScreenState extends State<AddProductScreen>
     try {
       String? imageUrl;
       if (_pickedImage != null) {
-        imageUrl = await UploadApi.uploadImage(File(_pickedImage!.path));
+        imageUrl = await UploadApi.uploadImage(
+          File(_pickedImage!.path),
+          purpose: UploadPurpose.productImage,
+        );
       }
 
       await ProductApi.createProduct(

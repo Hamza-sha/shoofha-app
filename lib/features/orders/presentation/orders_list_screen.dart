@@ -676,7 +676,10 @@ class _RatingBottomSheetState extends State<_RatingBottomSheet> {
     try {
       if (_videoFile != null) {
         setState(() => _uploadingVideo = true);
-        uploadedUrl = await UploadApi.uploadVideo(_videoFile!);
+        uploadedUrl = await UploadApi.uploadVideo(
+          _videoFile!,
+          purpose: UploadPurpose.reviewVideo,
+        );
         setState(() => _uploadingVideo = false);
       }
 
