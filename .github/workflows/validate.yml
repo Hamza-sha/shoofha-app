@@ -68,16 +68,26 @@ jobs:
         run: flutter test test/security/ --reporter expanded
 
       - name: Assert generated plugin files are unchanged
-        # `flutter pub get` regenerates platform plugin registrant files. If a
-        # generated file is committed in a stale state, the tree becomes dirty
-        # here — which is a real problem worth failing on, not noise.
+        # `flutter pub get` regenerates the platform plugin registrant files. A
+        # stale committed registrant is a real problem worth failing on.
+        #
+        # Tests for a CONTENT change (`git diff --numstat`), not for a dirty
+        # status. On a developer machine with core.autocrlf=true and no
+        # .gitattributes — which is this repository's situation on Windows —
+        # pub get rewrites those files with CRLF and `git status` reports them
+        # modified while `git diff` shows no textual difference at all. Keying
+        # the gate on status would fail for a line-ending artifact and teach
+        # everyone to ignore it.
         run: |
-          if [ -n "$(git status --porcelain)" ]; then
-            echo "::error::Working tree is dirty after pub get / test."
-            git status --porcelain
-            git diff
+          CHANGED="$(git diff --numstat)"
+          UNTRACKED="$(git ls-files --others --exclude-standard)"
+          if [ -n "$CHANGED" ] || [ -n "$UNTRACKED" ]; then
+            echo "::error::Working tree changed after pub get / test."
+            [ -n "$CHANGED" ] && { echo "Modified:"; git diff --stat; git diff; }
+            [ -n "$UNTRACKED" ] && { echo "Untracked:"; echo "$UNTRACKED"; }
             exit 1
           fi
+          echo "OK — no content change and no new untracked files."
 
   # ════════════════════════════════════════════════════════════════
   #  Firebase security rules (emulator only — never touches the live project)
