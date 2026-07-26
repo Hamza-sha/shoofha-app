@@ -1,6 +1,6 @@
 # Phase 1 — Firebase Rules Deployment Runbook
 
-**Status: BLOCKED — two preconditions must be cleared by the owner before deployment.**
+**Status: BLOCKED — three preconditions must be cleared by the owner before deployment.**
 See [§A.1 Blockers](#a1-blockers-must-clear-first). Nothing in this document has been executed.
 
 | | |
@@ -13,9 +13,17 @@ See [§A.1 Blockers](#a1-blockers-must-clear-first). Nothing in this document ha
 | **Firebase Project ID** | `shoofha-d4705` |
 
 > **Why this matters:** merging Phase 1 changed the repository, **not** the live Firebase project.
-> Until the command in §B is run, the production project is still serving the **old open rules**, and
-> every conversation, message, notification and user profile remains publicly readable and writable.
-> The repository being fixed is not the same as production being fixed.
+> Phase 1 did not deploy the new rules.
+>
+> **The currently deployed live rules have not been verified**, because the Firebase CLI is
+> unauthenticated and Console access was not used. If the live rules still match the baseline
+> repository rules, then the confirmed exposure remains active: `chats`, `conversations`, their
+> `messages` subcollections and `notifications` were readable **and writable** by any authenticated
+> session, and `users/**` profile documents were **bulk-readable** by any authenticated session
+> (profile *writes* were already self-scoped to a matching Firebase UID). Anonymous startup
+> authentication made obtaining such a session trivial for anyone with the app.
+>
+> Verifying and backing up the live rulesets is BLOCKER 2 below and must happen before deploying.
 
 ---
 
@@ -43,9 +51,33 @@ firebase login
 Then confirm the account has the **Firebase Rules Admin** (or Editor/Owner) role on `shoofha-d4705`,
 and that `firebase projects:list` shows the project.
 
-**BLOCKER 2 — Storage bucket naming drift must be resolved.**
+**BLOCKER 2 — The live rulesets have not been verified or backed up.**
 
-The project ID is consistent everywhere, but the **storage bucket name is not**:
+Phase 1 did not deploy anything, and **what the live Firebase project is currently serving has not
+been checked**. The Firebase CLI is unauthenticated (BLOCKER 1) and the Console was not opened, so
+any statement about the live rules would be an assumption, not a finding.
+
+This matters in both directions: you must not deploy without knowing what you are replacing, and you
+must not claim the exposure is or is not active without looking.
+
+**Owner action — record the answers before deploying:**
+
+1. Open **Firestore → Rules** in the Firebase Console.
+2. Record the **last published timestamp / version** of the live ruleset.
+3. **Copy the currently published rules to a local backup file.**
+4. Open **Storage → Rules** for the actual default bucket (see BLOCKER 3).
+5. Record the **bucket name** and its currently published rules.
+6. **Compare** both against the baseline repository rules (`3de2096`) and the new rules (`e5e17d5`).
+7. Only then decide to deploy — knowing exactly what is being replaced.
+
+If the live rules match the baseline repository rules, the confirmed exposure is still active:
+`chats`, `conversations`, their `messages` subcollections and `notifications` readable **and
+writable** by any authenticated session, and `users/**` **bulk-readable** by any authenticated
+session (profile writes were already self-scoped).
+
+**BLOCKER 3 — The actual default and additional Storage buckets have not been verified.**
+
+Project ID is consistent everywhere (**PASS** — see §A.2). The **bucket name is not**:
 
 | Source | Bucket |
 |---|---|
@@ -54,33 +86,66 @@ The project ID is consistent everywhere, but the **storage bucket name is not**:
 | `lib/firebase_options.dart` — iOS (line 63) | `shoofha-d4705.firebasestorage.app` |
 | **`lib/firebase_options.dart` — Web (line 47)** | **`shoofha-d4705.appspot.com`** |
 
-Firebase renamed the default bucket convention from `<project>.appspot.com` to
-`<project>.firebasestorage.app`. In most projects both names resolve to the **same** default bucket,
-in which case this is cosmetic. But they *can* be two distinct buckets — and
-`firebase deploy --only storage` with no bucket target writes rules to the **default bucket only**.
-If a second bucket exists, it would keep whatever rules it has now.
+**How Firebase bucket naming actually works — do not shortcut this:**
 
-**Owner action:** in Firebase Console → Storage, confirm how many buckets exist and which is default.
+- Default buckets created under the **older** convention are named `PROJECT_ID.appspot.com`.
+- Default buckets created under the **newer** convention are named `PROJECT_ID.firebasestorage.app`.
+- **An existing bucket's name does not automatically change to the new convention.** A project
+  created under the old scheme keeps its `.appspot.com` default bucket name.
+- A Firebase project has **one default bucket** associated with it, and may **additionally** contain
+  separate, independent buckets.
 
-- **One bucket** → cosmetic drift. Proceed; optionally align the web entry in a later cleanup.
-- **Two buckets** → **stop.** Decide the intended target and extend `firebase.json` with explicit
-  bucket targets before deploying, so no bucket is silently left on old rules.
+Therefore the two names in this repository are **not** interchangeable and must **not** be assumed to
+be aliases for the same bucket. What the drift actually tells us is only this: either the **web
+config is stale or placeholder** (plausible — the web `appId` is literally `…:web:placeholder`), or
+an **additional bucket exists**. **Which of those is true cannot be determined without inspecting the
+live project.** The web `appId` being a placeholder is suggestive but is *not* proof that only one
+bucket exists, so it cannot be used to skip this check.
 
-Note the web Firebase app is non-functional regardless (`appId: '…:web:placeholder'`), so this does
-not affect any shipping client today — but it must not be used to *infer* that one bucket exists.
+This matters operationally because `firebase deploy --only storage` with no bucket target writes
+rules to the **default bucket only**. Any additional bucket keeps whatever rules it currently has.
 
-### A.2 Standard preconditions
+**Owner action:** in **Firebase Console → Storage**, record:
+
+- the **actual default bucket name**;
+- **every additional bucket**, if any;
+- **which bucket the shipping apps actually use** (cross-check against `google-services.json` and the
+  iOS `GoogleService-Info.plist`).
+
+- **One bucket only** → the web entry is stale config drift. Proceed with §B; align
+  `firebase_options.dart` in a later, separate task (**not** in this one).
+- **More than one bucket needing the same rules** → **stop.** Configure
+  [Firebase Storage deploy targets](https://firebase.google.com/docs/cli/targets) in `firebase.json`
+  and deploy to each explicitly, so no bucket is silently left on old rules.
+
+`firebase_options.dart` is deliberately **not** modified in this task.
+
+### A.2 Project ID consistency — **PASS**
+
+Verified read-only across every configuration source; all agree on `shoofha-d4705`:
+
+| Source | Project ID |
+|---|---|
+| `.firebaserc` (`default` alias) | `shoofha-d4705` |
+| `android/app/google-services.json` | `shoofha-d4705` |
+| `lib/firebase_options.dart` — Android / iOS / Web | `shoofha-d4705` |
+| `firebase use` | `shoofha-d4705` |
+
+No second project and no project-level conflict. The bucket drift in BLOCKER 3 is a **bucket**-level
+question, not a project-level one, and does not weaken this result.
+
+### A.3 Standard preconditions
 
 - [ ] `main` is at `e5e17d53a1597e7678c2247ee3ebea6bd7b4f738`, verified with
       `git ls-remote origin refs/heads/main`.
 - [ ] Working tree clean; deploying from a checkout of that exact commit.
 - [ ] Tests green immediately before deploying (§C).
-- [ ] **Manual backup of the currently-published rules taken from Firebase Console** — Firestore →
-      Rules → copy the live ruleset to a local file; Storage → Rules → same. The Console keeps a
-      ruleset history, but take an explicit copy anyway so rollback never depends on the Console UI.
+- [ ] **BLOCKER 2 completed** — live Firestore and Storage rulesets inspected, their published
+      timestamps recorded, and an explicit local backup copy taken from the Console. The Console
+      keeps a ruleset history, but take the copy anyway so nothing depends on the Console UI.
 - [ ] Deployer has permission to publish rules on `shoofha-d4705`.
 - [ ] Record **who** deploys and the **UTC timestamp** of start and finish, in the table in §H.
-- [ ] A second person is available to run the §D smoke tests.
+- [ ] A second person is available to run the §D Group A smoke tests.
 - [ ] Deploy during low traffic — chat and direct uploads stop working the moment rules land.
 
 ---
@@ -178,46 +243,72 @@ public-read paths, each scoped to its own prefix. There is **no** catch-all publ
 
 ## D. Post-deployment smoke tests
 
-Run all of these. Record pass/fail in §H. **Expected failures are successes here** — several tests
-pass only when access is *denied*.
+Split into two groups because **this deployment ships rules only, not the application.** Group A
+validates what the deploy actually changed. Group B validates the merged app build, which is a
+*separate* release and is not what any existing user is running.
 
-### Must still work
+> ### ⚠️ Old app versions will behave differently
+>
+> The new Arabic "chat unavailable" state, the disabled Visa row, and the legacy anonymous-session
+> cleanup all live in the **merged application build** (`e5e17d5`), which is **not deployed**.
+>
+> If an older app version is in real use, deploying rules first means users on that build will hit
+> raw `permission-denied` behaviour in chat — spinners, generic errors, or whatever the old code did
+> — **instead of** the new unavailable message, until the merged app version ships.
+>
+> That is an expected consequence of a rules-only deployment, not a regression, and **must not be
+> "fixed" by re-opening rules.** Weigh it when choosing the deployment window, and consider shipping
+> the app build promptly afterwards.
 
-| # | Check | Expected |
-|---|---|---|
-| D-1 | App opens as a guest (not signed in) | Public screens load normally |
-| D-2 | Real login (phone / email / Google) | Succeeds; session persists |
-| D-3 | Store logos and cover images | Render |
-| D-4 | Product images | Render |
-| D-5 | Reel videos and thumbnails | Play / render |
-| D-6 | Avatar images already in the bucket | Render |
-| D-7 | Browse, search, cart | Unaffected |
-| D-8 | **COD checkout end-to-end** | Order created with a **real server order id** — never `SH-<digits>` |
+### Group A — LIVE RULES TESTS
 
-### Must now fail (this is the fix working)
-
-| # | Check | Expected |
-|---|---|---|
-| D-9 | Read a chat you are not a participant of, via Firestore | **permission-denied** |
-| D-10 | Read *any* chat via Firestore (contained for everyone) | **permission-denied** |
-| D-11 | Read another user's notification document | **permission-denied** |
-| D-12 | Read another user's `users/{uid}` document | **permission-denied** |
-| D-13 | Direct Firebase write to `stores/<any>/x.jpg` | **denied** |
-| D-14 | Direct Firebase write to `products/<any>/x.jpg` | **denied** |
-| D-15 | Direct Firebase write to `reels/<any>/x.mp4` | **denied** |
-| D-16 | Direct Firebase write to `avatars/<own uid>/x.jpg` | **denied** |
-| D-17 | Read a `chat/` attachment | **denied** |
-
-### UI honesty
+Run immediately after the rules deploy, against the live project. These need **no** new app build —
+run them from the Firebase Console, a scratch client, or any existing build. **Expected failures are
+successes here.**
 
 | # | Check | Expected |
 |---|---|---|
-| D-18 | Open Messages | Clear Arabic unavailable message — **not** an endless spinner, **not** "no conversations" |
-| D-19 | Visa / MasterCard at checkout | Visibly disabled with an Arabic reason; not tappable |
-| D-20 | No fake success anywhere | No spinner-then-success; no order created for a failed payment; no fabricated order number |
+| A-1 | Read a chat you are not a participant of, via Firestore | **permission-denied** |
+| A-2 | Read *any* chat via Firestore (contained for everyone) | **permission-denied** |
+| A-3 | Read a chat `messages` subcollection document | **permission-denied** |
+| A-4 | Read a legacy `conversations/**` document | **permission-denied** |
+| A-5 | Read another user's `notifications/{id}` document | **permission-denied** |
+| A-6 | Read another user's `users/{uid}` document (cross-read) | **permission-denied** |
+| A-7 | Read your **own** `users/{uid}` document | **allowed** |
+| A-8 | Direct Storage write to `stores/<any>/x.jpg` | **denied** |
+| A-9 | Direct Storage write to `products/<any>/x.jpg` | **denied** |
+| A-10 | Direct Storage write to `reels/<any>/x.mp4` | **denied** |
+| A-11 | Direct Storage write to `avatars/<own uid>/x.jpg` | **denied** |
+| A-12 | Read a `chat/` attachment | **denied** |
+| A-13 | **Public storefront images still readable** — `stores/`, `products/`, `reels/`, `avatars/` | **readable** |
 
-D-9 … D-17 are already covered by the 53 emulator tests, so they should be re-confirmed against the
-live project only as a spot check, not re-derived.
+A-13 is the highest-risk regression in this deployment: it is the only thing the rules change could
+break for ordinary users. Check it first.
+
+A-1 … A-12 are already covered by the 53 emulator tests, so treat these as a live spot check, not a
+re-derivation.
+
+### Group B — CANDIDATE APP TESTS
+
+Run against a **local or internal-QA build compiled from
+`e5e17d53a1597e7678c2247ee3ebea6bd7b4f738`**. These validate the merged application, and **cannot**
+be validated by the rules deployment alone.
+
+| # | Check | Expected |
+|---|---|---|
+| B-1 | App opens as a guest (not signed in) | Public screens load normally |
+| B-2 | Real login — phone / email / Google | Succeeds; session persists |
+| B-3 | **Legacy anonymous cleanup** — cold start on a device that previously held an anonymous session | Anonymous session signed out; a real signed-in user is **never** signed out; startup not blocked |
+| B-4 | Browse, search, cart | Unaffected |
+| B-5 | **COD checkout end-to-end** | Order created |
+| B-6 | **No fake order id** | Order number comes from the server — never `SH-<digits>` |
+| B-7 | Open Messages | Clear Arabic unavailable message — **not** an endless spinner, **not** "no conversations" |
+| B-8 | Visa / MasterCard at checkout | Visibly disabled with an Arabic reason; not tappable |
+| B-9 | No fake success anywhere | No spinner-then-success; no order created for a failed payment |
+| B-10 | Store / product / reel / avatar images | Render |
+
+Group B does **not** gate the rules deployment. It gates the **application** release that should
+follow it.
 
 ---
 
@@ -245,7 +336,7 @@ tokens, or raw log lines into tickets or chat.** Report counts, rates and rule p
 
 **Republishing the old open rules is NOT an approved rollback.** Those rules are the vulnerability —
 they expose every conversation, message and notification, and allow cross-store asset overwrite.
-Restoring them re-opens P0-SEC-001 and P0-SEC-003 in production. It requires **explicit written owner
+Restoring them re-opens P0-SEC-001 and P0-SEC-003 on the live Firebase project. It requires **explicit written owner
 approval**, and must be treated as accepting a known active data breach, not as a safe revert.
 
 ### If public reads break (most likely regression)
@@ -274,7 +365,7 @@ delete `fix/p0-security-containment-01`, which is retained for reference.
 
 Firebase Console keeps a ruleset version history and can republish a previous version. **Treat this
 as a loaded weapon:** the previous version is the open ruleset. Availability in the Console is not
-authorisation to use it. Keep the §A.2 manual backup purely as a record of what production was
+authorisation to use it. Keep the BLOCKER 2 backup purely as a record of what the live project was
 serving, not as a restore target.
 
 ---
@@ -313,7 +404,11 @@ against the new rules — an anonymous identity grants nothing — so there is n
 | `flutter test test/security/` result | ___ / 36 |
 | `firebase-tests` result | ___ / 53 |
 | Console backup of previous rules taken? | ☐ Firestore ☐ Storage |
-| Smoke tests D-1 … D-20 | |
+| Group A (live rules) A-1 … A-13 | |
+| Group B (candidate app build) B-1 … B-10 | |
+| Live ruleset published timestamp recorded (BLOCKER 2) | |
+| Actual default bucket name (BLOCKER 3) | |
+| Additional buckets found (BLOCKER 3) | |
 | Monitoring start / end (UTC) | |
 | Issues observed | |
 | Rollback performed? | |
@@ -326,6 +421,11 @@ This document is **preparation only**. During Phase 1.1:
 
 - Firebase Rules were **NOT** deployed.
 - The application was **NOT** deployed.
-- Firebase Console settings were **NOT** changed.
+- Firebase Console was **NOT** opened and no Console setting was changed.
 - The Anonymous provider was **NOT** disabled.
 - Phase 2 was **NOT** started.
+
+**What was therefore NOT established:** the live Firestore and Storage rulesets were not inspected,
+so this document makes **no verified claim** about what the live Firebase project is currently
+serving. Statements about exposure are conditional on the live rules still matching the baseline
+repository rules — which is exactly what BLOCKER 2 exists to determine.

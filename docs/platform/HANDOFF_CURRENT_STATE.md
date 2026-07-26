@@ -16,19 +16,33 @@ review rounds, using a merge commit (not squash) so the security and review hist
 
 ### ⚠️ Merged ≠ deployed
 
-- **Firebase Rules: NOT deployed.** The live project still serves the **old open rules**. Until
-  `firebase deploy --only firestore:rules,storage --project shoofha-d4705` is run, the production
-  data exposure is **unchanged**. The repository being fixed is not the same as production being
-  fixed.
-- **Application: NOT deployed.** Production release is a separate, explicit step.
+- **Firebase Rules: NOT deployed.** Phase 1 did not deploy the new rules. **The currently deployed
+  live rules have not been verified** — the Firebase CLI is unauthenticated and Console access was
+  not used. **If** the live rules still match the baseline repository rules, the confirmed exposure
+  remains active. Verifying and backing up the live rulesets is a blocker in the runbook.
+  Deploying requires `firebase deploy --only firestore:rules,storage --project shoofha-d4705`.
+- **Application: NOT deployed.** Releasing the merged build is a separate, explicit step. Note the
+  new chat-unavailable state, disabled Visa row and legacy anonymous-session cleanup all live in
+  that build — a rules-only deployment does not deliver them.
 - **Anonymous provider: NOT disabled** in the Firebase Console.
 - **Phase 2: NOT started.**
 
 Still disabled by design: **Firestore chat**, **electronic payment (Visa/card)**, and
 **direct Firebase uploads**. COD is the only working payment path and is unaffected.
 
-Deployment is currently **BLOCKED** on two owner preconditions — Firebase CLI is not authenticated,
-and a storage-bucket naming drift needs confirming. Both are documented with exact steps in
+Deployment is currently **BLOCKED** on three owner preconditions:
+
+1. **Firebase CLI is not authenticated** — deployment cannot run at all.
+2. **Live Firestore/Storage rulesets not verified or backed up** — what the live project currently
+   serves is unknown, so what a deploy would replace is unknown.
+3. **Actual default and additional Storage buckets not verified** — `firebase_options.dart`'s web
+   entry names `…appspot.com` while Android/iOS/`google-services.json` name
+   `…firebasestorage.app`. Bucket names do **not** auto-migrate between the old and new conventions,
+   so these are not interchangeable; the drift means either the web config is stale/placeholder or
+   an additional bucket exists, and that cannot be settled without inspecting the live project.
+
+Project ID consistency is **PASS** (`shoofha-d4705` everywhere). All three blockers are documented
+with exact steps in
 [`PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md`](../remediation/PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md).
 
 Full detail: [`docs/remediation/PHASE_1_SECURITY_REPORT.md`](../remediation/PHASE_1_SECURITY_REPORT.md)

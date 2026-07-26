@@ -9,10 +9,12 @@
 | **Merge commit** | `e5e17d53a1597e7678c2247ee3ebea6bd7b4f738` |
 | **Branch** | `fix/p0-security-containment-01` — retained, not deleted |
 
-> **Merged is not deployed.** **Firebase rules deployment remains PENDING** — the live project still
-> serves the old open rules, so the production exposure described below is **unchanged** until
-> `firebase deploy --only firestore:rules,storage --project shoofha-d4705` is run.
-> **Production application deployment also remains PENDING.** Steps and blockers:
+> **Merged is not deployed.** **Firebase rules deployment remains PENDING** — Phase 1 did not deploy
+> the new rules. **The currently deployed live rules have not been verified**, because the Firebase
+> CLI is unauthenticated and Console access was not used. **If** the live rules still match the
+> baseline repository rules, the confirmed exposure described below remains active. Deploying
+> requires `firebase deploy --only firestore:rules,storage --project shoofha-d4705`.
+> **Application deployment also remains PENDING.** Steps and blockers:
 > [`PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md`](PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md).
 
 **Review status:** Round 1 REQUEST CHANGES → Round 2 SECURITY CODE PASS (doc fixes) → Round 3 APPROVED FOR MERGE. Round 1 findings are addressed in the `fix(review)` commit; see §11.
@@ -24,9 +26,11 @@
 All four reported P0 findings were **confirmed against the code**, and two were broader than the
 audit described. The combination was severe: the app performed an **anonymous Firebase sign-in on
 every launch** specifically so that **wide-open Firestore and Storage rules** would pass. "Signed in"
-therefore meant "anyone who installed the APK", which reduced *every* private conversation, message,
-notification and user profile in the project to public read/write, and let any install overwrite any
-merchant's storefront images.
+therefore meant "anyone who installed the APK". Concretely: `chats`, `conversations`, their
+`messages` subcollections and `notifications` were readable **and writable** by any authenticated
+session; `users/**` profile documents were **bulk-readable** by any authenticated session, though
+profile *writes* were already correctly self-scoped to a matching Firebase UID; and any install
+could overwrite any merchant's storefront images.
 
 Phase 1 closes that exposure. It does **not** build the payment cycle, API parity, chat, live
 shopping or AI — those remain for later phases, as instructed.
@@ -240,8 +244,9 @@ warning) and correctly produced `bin/Debug/net8.0/`. The owner should re-run `do
    it, but until the owner disables it, an attacker could still mint an anonymous session manually.
    Harmless against the new rules, but it should be turned off. **Owner action.**
 3. **The new rules are not deployed.** The repository is fixed; the live Firebase project is still
-   running the old open rules until `firebase deploy` is run. **Until then the production exposure
-   is unchanged.** This is the highest-priority owner action.
+   **not verified** — the CLI is unauthenticated and the Console was not checked. If the live rules
+   still match the baseline repository rules, the exposure remains active. Verifying, backing up and
+   then deploying is the highest-priority owner action.
 4. **Firebase service-account keys still require rotation** (pre-existing, `SECURITY_BLOCKERS.md` #2).
 5. **Password mirroring into Firebase Auth persists** — a second credential store holding user
    passwords. Deferred (touches login UX); recommended for Phase 2.
