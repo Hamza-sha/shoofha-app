@@ -1,8 +1,51 @@
-# HANDOFF — Current State (UX2A Design System & Core Navigation Complete)
+# HANDOFF — Current State
 
-_Last updated: 2026-07-21. UX2A gate: DESIGN SYSTEM IMPLEMENTATION AND CORE NAVIGATION REDESIGN PASS — Implemented Design System V2 tokens, shared core buttons, inputs, cards, sheets, dialogs, chips, badges, system states, global page shell, redesigned main navigation with smooth indicator & RTL badge support, unit/widget test suite, and complete documentation._
+_Last updated: 2026-07-26. Latest gate: **PHASE 1 — P0 SECURITY CONTAINMENT (awaiting owner review)**. Previous milestones below are unchanged and still current._
+
+## Milestone PHASE 1 — P0 Security Containment (AWAITING OWNER REVIEW — 2026-07-26)
+
+Branch `fix/p0-security-containment-01`, from baseline `3de2096`. **Not pushed, no PR, not merged.**
+Full detail: [`docs/remediation/PHASE_1_SECURITY_REPORT.md`](../remediation/PHASE_1_SECURITY_REPORT.md)
+and [`docs/remediation/PHASE_1_BASELINE_FINDINGS.md`](../remediation/PHASE_1_BASELINE_FINDINGS.md).
+
+- **Anonymous Firebase auth removed** (P0-SEC-002). It ran on every launch solely so the open
+  Firebase rules would pass, making every install an authorized identity. Removed from three call
+  sites (startup + two catch-block fallbacks); `ensureSignedIn()` deleted. Guarded by
+  `test/security/no_anonymous_auth_test.dart`.
+- **Firestore fail-closed** (P0-SEC-001). `chats/**`, `conversations/**`, `notifications/**` denied;
+  `users/{userId}` restricted to self-access (was readable by every signed-in user).
+- **Firebase Storage fail-closed** (P0-SEC-003). Writes to `stores/`, `products/`, `reels/` and all
+  of `chat/` denied. `avatars/{uid}` keeps a genuine ownership check, hardened with a MIME allowlist
+  (no SVG), create-only, no delete. Public reads of storefront assets retained.
+- **Why containment instead of participant rules:** chat `participants` hold backend PostgreSQL
+  UUIDs while `request.auth.uid` is a Firebase UID, and **no mapping exists anywhere in the repo**.
+  A participant rule would compare unrelated identifiers — security theatre. Resolving this needs an
+  owner decision (.NET custom tokens vs. moving chat to .NET REST/SignalR).
+- **Payments contained** (P0-PAY-CONTAINMENT). `pk_test_placeholder` removed from startup; the key
+  now comes from `--dart-define=STRIPE_PUBLISHABLE_KEY` and Stripe refuses to initialize without a
+  valid one. .NET `sk_test_placeholder` / `whsec_placeholder` fallbacks replaced with fail-closed
+  503s. The Visa path was already broken (posts to a route that does not exist on .NET) and silently
+  swallowed its 404 — it now states plainly that electronic payment is unavailable. COD untouched.
+- **Fake order numbers removed:** checkout no longer fabricates `SH-<millis>` ids.
+- **Capability gates** (`lib/core/config/feature_gates.dart`): `electronicPaymentsEnabled`,
+  `firebaseChatEnabled`, `directFirebaseUploadsEnabled` — all `false`; `cashOnDeliveryEnabled` true.
+  Compile-time, deliberately not Remote Config, each paired with an independent server/rules denial.
+- **Tests:** `firebase-tests/` — 50 emulator rules tests (**28 of which fail against the baseline
+  rules**, proving the exposure was real). `test/security/` — 29 Dart tests. `flutter test` 58/58.
+  `flutter analyze` unchanged at 20 pre-existing issues. `dotnet build` succeeds;
+  `dotnet test` 137/138 (the one failure is a pre-existing SignalR test needing Postgres).
+- **Chat is unavailable in-app** as a direct, accepted consequence — it shows an explicit Arabic
+  message rather than a spinner.
+- **CRITICAL OWNER ACTIONS:** the new rules are **not deployed**, so the live project is still
+  running the old open rules; the Firebase **Anonymous provider** is likely still enabled in the
+  console; the service-account key still needs rotation.
 
 ## Milestone UX2A — Design System & Core Navigation Redesign (PASS)
+
+## Milestone UX2A — Design System & Core Navigation Redesign (PASS — 2026-07-21)
+
+_UX2A gate: DESIGN SYSTEM IMPLEMENTATION AND CORE NAVIGATION REDESIGN PASS — Implemented Design System V2 tokens, shared core buttons, inputs, cards, sheets, dialogs, chips, badges, system states, global page shell, redesigned main navigation with smooth indicator & RTL badge support, unit/widget test suite, and complete documentation._
+
 - **Design Tokens V2 (`lib/core/theme/`):** Implemented semantic color tokens (`AppColors`), Arabic-first typography scale (`AppTypography` powered by `Cairo` font with zero negative tracking and text scaling up to 2.0x), motion scale (`AppMotion` with reduced-motion accessibility support), elevation system (`AppElevations`), corner radii (`AppRadius`), and spacing grid (`AppSpacing`).
 - **Shared Core Components (`lib/core/widgets/`):**
   - Buttons (`shoofha_buttons.dart`): Primary, secondary, tertiary, destructive, compact, full-width, loading, disabled, and icon buttons with 48px touch targets.
