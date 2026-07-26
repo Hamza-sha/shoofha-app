@@ -15,9 +15,23 @@ Verified: both files are **git-ignored and have never been committed to git hist
 2. Generate a new key; store it OUTSIDE the repo; provide via `GOOGLE_APPLICATION_CREDENTIALS` env var / mounted secret.
 3. Note: removing a file from a future commit does **not** remove it from history — in this repo the keys were never in history, so no history rewrite is needed; rotation is still mandatory.
 
-### 3. Firestore rules give every signed-in user access to all chats/notifications
-`firestore.rules` allows read/write on `chats/**`, `conversations/**`, `notifications/**` for any authenticated user, and `main.dart` performs **anonymous sign-in at boot**, so "authenticated" ≈ anyone with the app installed.
-**Decision needed in Sprint 4:** single chat owner (.NET REST/SignalR vs Firestore). Until then this is an open data-exposure risk in any deployed Firebase project. Interim mitigation options: disable anonymous sign-in provider in Firebase console, or deploy participant-scoped rules.
+### 3. Firestore rules give every signed-in user access to all chats/notifications — CONTAINED IN PHASE 1 (2026-07-26), DEPLOY PENDING
+`firestore.rules` allowed read/write on `chats/**`, `conversations/**`, `notifications/**` for any authenticated user, and `main.dart` performed **anonymous sign-in at boot**, so "authenticated" ≈ anyone with the app installed. Also confirmed during Phase 1: `users/**` was readable by every signed-in user, and Firebase **Storage** writes had no ownership check at all (see #16).
+
+**Fix (Phase 1, branch `fix/p0-security-containment-01`):** anonymous sign-in removed from all three call sites; `chats/**`, `conversations/**`, `notifications/**` denied outright; `users/{userId}` restricted to self-access; Storage writes for `stores/`, `products/`, `reels/`, `chat/` denied. 50 emulator rules tests added — **28 fail against the pre-fix rules**, confirming the exposure was real.
+
+**Why containment and not participant-scoped rules:** chat `participants` store backend PostgreSQL UUIDs while `request.auth.uid` is a Firebase UID, and no mapping exists anywhere in the repo. A participant rule would compare unrelated identifiers.
+
+To be precise about the mechanism (corrected during the Phase 1 code review): Storage Rules **can** read Firestore via `firestore.get()` / `firestore.exists()`, so a cross-service lookup is technically available. The blocker is that the project has no trustworthy, **server-managed** mapping document binding a Firebase UID to the backend user/store/product/conversation UUIDs it owns. A lookup is only as trustworthy as the document it reads, and a client-writable mapping would let a user grant themselves ownership. With no server-owned binding to consult, there is no trusted basis for an ownership proof — the blocker is a missing identity binding, not a platform limitation.
+
+`avatars/**` writes are denied as well: `avatar_url` is a backend-owned Postgres column and nothing in the app writes to that Storage path.
+
+**Action required by owner:**
+1. **Deploy the rules** — `firebase deploy --only firestore:rules,storage`. Until this runs the live project is still on the old open rules and the exposure is unchanged.
+2. **Disable the Anonymous provider** in the Firebase console.
+3. **Decide the permanent chat owner** (.NET custom tokens keeping Firestore, vs. .NET REST/SignalR). Chat is unavailable in-app until then.
+
+See `docs/remediation/PHASE_1_SECURITY_REPORT.md`.
 
 ### 4. Hardcoded secrets in `docker-compose.yml` and source fallbacks — FIXED IN SPRINT 1 (values externalized), ROTATION REQUIRED
 Was hardcoded: Postgres password, JWT signing key, Python admin password, Grafana admin password; plus fallback JWT secret + DB password literals in `Program.cs` and `JwtTokenGenerator.cs`.

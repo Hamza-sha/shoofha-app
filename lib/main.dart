@@ -35,14 +35,30 @@ Future<void> main() async {
     );
     FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
 
+    // P0-SEC-002 follow-up: sign out any anonymous session left behind by an
+    // older build. Removing signInAnonymously() stops new ones, but Firebase
+    // persists the token on device, so an upgrading user would otherwise keep
+    // a valid anonymous identity indefinitely.
+    //
+    // Runs BEFORE the services below, since they may read Firebase identity.
+    // Awaited separately rather than inside the Future.wait for that ordering.
+    // It never throws and never blocks startup.
+    await FirebaseAuthService.clearLegacyAnonymousSession();
+
     // Initialize Firebase services in parallel where possible
     await Future.wait([
       CrashlyticsService.initialize(),
       AppCheckService.initialize(),
       RemoteConfigService.initialize(),
-      StripeService.init('pk_test_placeholder'),
+      // P0-PAY-CONTAINMENT: no key literal here. StripeService.init() reads
+      // the key from --dart-define and refuses to initialize without a valid
+      // one, so a release build can never come up on a placeholder.
+      StripeService.init(),
       GoogleAuthService.initialize(),   // ✅ Required for google_sign_in v7
-      FirebaseAuthService.ensureSignedIn(), // ✅ Anonymous sign-in so Storage/Firestore rules pass
+      // NOTE(P0-SEC-002): no anonymous Firebase sign-in here. It previously
+      // ran on every launch purely to satisfy `request.auth != null` in the
+      // wide-open Firestore/Storage rules. Those rules are now fail-closed,
+      // and an ambient anonymous identity is a liability, not a requirement.
     ]);
 
   } catch (e) {

@@ -1,11 +1,45 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:shoofha/core/config/feature_gates.dart';
 import 'package:shoofha/features/messages/domain/message_models.dart';
+
+/// Thrown when Firestore chat is contained (P0-SEC-001).
+class ChatUnavailableException implements Exception {
+  final String message;
+  const ChatUnavailableException(this.message);
+
+  @override
+  String toString() => message;
+}
 
 class FirebaseChatService {
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
 
+  static const String _unavailable =
+      'المحادثات غير متاحة حالياً. نعمل على تفعيلها قريباً.';
+
+  /// Single choke point for the containment gate.
+  ///
+  /// Guarding here rather than at each call site guarantees that no Firestore
+  /// request is issued while `firebaseChatEnabled` is false — the rules would
+  /// reject it anyway (that is the real security boundary), but a rejected
+  /// request still costs a round trip and surfaces as an opaque
+  /// permission-denied instead of an explanation.
+  static void _assertChatEnabled() {
+    if (!FeatureGates.firebaseChatEnabled) {
+      throw const ChatUnavailableException(_unavailable);
+    }
+  }
+
   /// Get real-time stream of conversations where the user is a participant.
   static Stream<List<Conversation>> getConversationsStream(String userId) {
+    // Stream.error rather than a synchronous throw: callers wire this straight
+    // into .listen(), and an empty stream would look like "no conversations"
+    // instead of "unavailable".
+    if (!FeatureGates.firebaseChatEnabled) {
+      return Stream<List<Conversation>>.error(
+        const ChatUnavailableException(_unavailable),
+      );
+    }
     return _db
         .collection('chats')
         .where('participants', arrayContains: userId)
@@ -19,6 +53,11 @@ class FirebaseChatService {
 
   /// Get real-time stream of messages for a specific conversation.
   static Stream<List<ChatMessage>> getMessagesStream(String chatId, String currentUserId) {
+    if (!FeatureGates.firebaseChatEnabled) {
+      return Stream<List<ChatMessage>>.error(
+        const ChatUnavailableException(_unavailable),
+      );
+    }
     return _db
         .collection('chats')
         .doc(chatId)
@@ -43,6 +82,8 @@ class FirebaseChatService {
     required String storeName,
     String? customerName,
   }) async {
+    _assertChatEnabled();
+
     // Check for existing chat
     final query = await _db
         .collection('chats')
@@ -84,6 +125,8 @@ class FirebaseChatService {
     required String senderId,
     required String text,
   }) async {
+    _assertChatEnabled();
+
     final batch = _db.batch();
 
     // 1. Add message document
@@ -108,6 +151,7 @@ class FirebaseChatService {
 
   /// Mark all messages in a chat as read.
   static Future<void> markAsRead(String chatId) async {
+    _assertChatEnabled();
     await _db.collection('chats').doc(chatId).update({'unreadCount': 0});
   }
 
@@ -117,6 +161,8 @@ class FirebaseChatService {
     required String messageId,
     required String newText,
   }) async {
+    _assertChatEnabled();
+
     final batch = _db.batch();
     final msgRef = _db.collection('chats').doc(chatId).collection('messages').doc(messageId);
     batch.update(msgRef, {'text': newText});

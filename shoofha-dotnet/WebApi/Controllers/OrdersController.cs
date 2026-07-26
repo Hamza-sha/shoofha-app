@@ -229,8 +229,22 @@ namespace Shoofha.WebApi.Controllers
                 string? clientSecret = null;
                 if (req.PaymentMethod.ToLower() == "card")
                 {
-                    // Integrate Stripe Payment Intent
-                    var stripeSecret = _config["Stripe:SecretKey"] ?? "sk_test_placeholder";
+                    // P0-PAY-CONTAINMENT: fail closed when Stripe is not
+                    // configured. This previously fell back to the literal
+                    // "sk_test_placeholder", which turned a missing-secret
+                    // deployment error into a confusing Stripe API failure
+                    // AFTER the order row had already been written.
+                    var stripeSecret = _config["Stripe:SecretKey"];
+                    if (string.IsNullOrWhiteSpace(stripeSecret) ||
+                        stripeSecret.Contains("placeholder"))
+                    {
+                        // Roll back the order: nothing is persisted, and no
+                        // unpaid order is left looking like a card order.
+                        await transaction.RollbackAsync();
+                        return Error(503, "PAYMENTS_UNAVAILABLE",
+                            "الدفع الإلكتروني غير متاح حالياً. يرجى اختيار الدفع عند الاستلام.");
+                    }
+
                     StripeConfiguration.ApiKey = stripeSecret;
 
                     var options = new PaymentIntentCreateOptions

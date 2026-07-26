@@ -2,63 +2,108 @@ rules_version = '2';
 
 // ══════════════════════════════════════════════════════════════════
 //  Shoofha — Firebase Storage Security Rules
-//  Paths: stores/, products/, reels/, chat/
+//
+//  POSTURE: FAIL-CLOSED CONTAINMENT (Phase 1 — P0-SEC-003)
+//
+//  Every write path below used to be gated on `isSignedIn()` plus a
+//  MIME/size check and NOTHING ELSE. There was no ownership predicate at
+//  all, so any signed-in party could overwrite any store's logo, any
+//  product's images and any merchant's reel video — brand defacement and
+//  offensive-content injection into a live storefront. `chat/**` was
+//  worse: writable with no content-type restriction at all, i.e. arbitrary
+//  file types (HTML/SVG) served from the project's trusted bucket domain.
+//
+//  Ownership cannot be proven inside these rules TODAY: `storeId`,
+//  `productId` and `conversationId` in the path are backend PostgreSQL
+//  UUIDs, while `request.auth.uid` is a Firebase UID from an unrelated
+//  namespace, with no mapping between them anywhere in the repo.
+//
+//  To be precise about the mechanism: Storage Rules CAN read Firestore
+//  documents via firestore.get() and firestore.exists(), so a lookup is
+//  technically available. What is missing is the thing a lookup would need
+//  — a trustworthy, server-managed mapping document tying a Firebase UID to
+//  the backend user/store/product/conversation UUIDs it owns. No such
+//  document exists, and no server writes one. A client-writable mapping
+//  would be worthless here, since the user could simply grant themselves
+//  ownership. So there is currently no trusted source for the rules to
+//  consult, and containment stands until the backend publishes one.
+//
+//  Cost of closing these paths: ZERO user-visible behaviour.
+//  lib/core/services/firebase_storage_service.dart has NO callers in lib/
+//  (verified). All real uploads go through the authenticated REST endpoint
+//  in lib/core/api/upload_api.dart (/upload/image, /upload/video), where
+//  the server can and does authenticate the caller.
+//
+//  TO LIFT THIS CONTAINMENT: issue signed upload URLs from .NET after a
+//  server-side ownership check, or keep using the REST upload endpoint
+//  with server-side MIME/size validation. Do not re-open direct client
+//  writes without a trustworthy identity binding.
 // ══════════════════════════════════════════════════════════════════
 service firebase.storage {
   match /b/{bucket}/o {
 
-    // ── Helpers ───────────────────────────────────────────────────
-    function isSignedIn() {
-      return request.auth != null;
-    }
+    // No helper functions remain: with every write contained, there is no
+    // condition left to evaluate. Re-add an explicit MIME allowlist
+    // (image/jpeg, image/png, image/webp — never a bare `image/.*`, which
+    // admits script-bearing image/svg+xml) and a size cap at the same time
+    // as any future write rule. Do not reintroduce them as dead code now.
 
-    function isImage() {
-      return request.resource.contentType.matches('image/.*');
-    }
-
-    function isVideo() {
-      return request.resource.contentType.matches('video/.*');
-    }
-
-    function underSize(maxMB) {
-      return request.resource.size < maxMB * 1024 * 1024;
-    }
-
-    // ── Store logos / covers ─────────────────────────────────────
-    // Anyone can view; only signed-in users can upload (≤10MB image)
+    // ── Store logos / covers — WRITES CONTAINED ──────────────────
+    // Read stays public: these are public storefront assets, and existing
+    // objects must keep rendering for users on older builds.
     match /stores/{storeId}/{allPaths=**} {
-      allow read: if true;
-      allow write: if isSignedIn() && isImage() && underSize(10);
+      allow read:  if true;
+      allow write: if false;
     }
 
-    // ── Product images ───────────────────────────────────────────
+    // ── Product images — WRITES CONTAINED ────────────────────────
     match /products/{productId}/{allPaths=**} {
-      allow read: if true;
-      allow write: if isSignedIn() && isImage() && underSize(10);
+      allow read:  if true;
+      allow write: if false;
     }
 
-    // ── Reels (videos + thumbnails) ──────────────────────────────
-    // Public read; merchant uploads video (≤80MB) or thumb (≤5MB)
-    match /reels/{storeId}/{fileName} {
-      allow read: if true;
-      allow write: if isSignedIn()
-                   && (
-                        (isVideo() && underSize(80)) ||
-                        (isImage() && underSize(5))
-                      );
+    // ── Reels — WRITES CONTAINED ─────────────────────────────────
+    match /reels/{storeId}/{allPaths=**} {
+      allow read:  if true;
+      allow write: if false;
     }
 
-    // ── Chat attachments ─────────────────────────────────────────
-    // Only signed-in users can read/write chat files
+    // ── Chat attachments — FULLY CONTAINED ───────────────────────
+    // Read is denied too, not just write: chat attachments are private
+    // content and reads were previously open to every signed-in user.
     match /chat/{conversationId}/{allPaths=**} {
-      allow read: if isSignedIn();
-      allow write: if isSignedIn() && underSize(15);
+      allow read, write: if false;
     }
 
-    // ── User profile avatars ─────────────────────────────────────
+    // ── User avatars — CONTAINED (Option B: writes denied) ───────
+    //
+    // Reviewed in the Phase 1 code review. Decision: DENY ALL WRITES,
+    // because the avatar feature does not use Firebase Storage at all.
+    //
+    // Evidence: `avatar_url` is a backend-owned string column
+    // (Accounts.AvatarUrl / Users.AvatarUrl in PostgreSQL, served by
+    // AccountsController and UsersController). Flutter only ever READS it
+    // and renders it via NetworkImage, and sends it back as a plain string
+    // (lib/core/api/account_api.dart:46). Nothing in the app writes to the
+    // `avatars/` Storage path — `FirebaseStorageService` has no callers.
+    //
+    // The previous create-only rule was rejected in review, correctly: a
+    // create-only avatar path is a dead end, since a user could upload once
+    // and then never change or remove their picture. Rather than invent an
+    // update/delete lifecycle for a path nothing writes to, the honest
+    // position is that Firebase Storage is not the avatar store.
+    //
+    // Reads stay public so any avatar objects that already exist in the
+    // bucket keep rendering.
+    //
+    // FUTURE: if avatar upload is ever built, it goes through a
+    // backend-owned endpoint (the existing authenticated REST upload in
+    // lib/core/api/upload_api.dart, or a server-issued signed URL) so the
+    // server performs the ownership check and persists the resulting URL to
+    // the Accounts row. It must not become a direct client write.
     match /avatars/{userId}/{allPaths=**} {
-      allow read: if true;
-      allow write: if isSignedIn() && isImage() && underSize(5) && request.auth.uid == userId;
+      allow read:  if true;
+      allow write: if false;
     }
 
     // ── Default deny ─────────────────────────────────────────────

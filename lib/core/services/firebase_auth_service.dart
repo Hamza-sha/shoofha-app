@@ -1,26 +1,107 @@
 import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+/// The minimal slice of Firebase Auth that legacy-session cleanup needs.
+///
+/// Exists so [FirebaseAuthService.clearLegacyAnonymousSession] can be tested
+/// without a real Firebase project: `FirebaseAuth.instance` is a static
+/// singleton that throws unless an app has been initialized.
+abstract class AuthSessionGateway {
+  /// `null` when there is no current user; otherwise whether that user is
+  /// anonymous.
+  bool? get currentUserIsAnonymous;
+
+  Future<void> signOut();
+}
+
+/// Production implementation backed by the real [FirebaseAuth] singleton.
+class FirebaseAuthSessionGateway implements AuthSessionGateway {
+  final FirebaseAuth _auth;
+  const FirebaseAuthSessionGateway(this._auth);
+
+  @override
+  bool? get currentUserIsAnonymous => _auth.currentUser?.isAnonymous;
+
+  @override
+  Future<void> signOut() => _auth.signOut();
+}
+
+/// Outcome of [FirebaseAuthService.clearLegacyAnonymousSession].
+///
+/// An explicit result rather than `void`/`bool` so a failure can never be
+/// mistaken for a successful cleanup.
+enum LegacyAnonymousCleanupResult {
+  /// No Firebase user was signed in — nothing to do.
+  noSession,
+
+  /// A leftover anonymous session was found and signed out.
+  signedOutAnonymous,
+
+  /// A real (non-anonymous) user is signed in and was deliberately left alone.
+  keptAuthenticated,
+
+  /// Cleanup could not complete. Not a success.
+  failed,
+}
+
 class FirebaseAuthService {
   static final FirebaseAuth _auth = FirebaseAuth.instance;
 
   /// Keeps the verification ID for the current OTP session
   static String? _verificationId;
 
-  /// Ensures there is *some* Firebase Auth session so Storage/Firestore
-  /// security rules that require `request.auth != null` pass.
+  // NOTE(P0-SEC-002): `ensureSignedIn()` — which performed an anonymous
+  // Firebase sign-in at startup — was removed deliberately. It existed only to
+  // satisfy `request.auth != null` in the previously wide-open Firestore and
+  // Storage rules, which made every install a valid identity and turned those
+  // rules into public read/write. The rules are now fail-closed, so no ambient
+  // Firebase session is needed or wanted. Do not reintroduce anonymous sign-in;
+  // `test/security/no_anonymous_auth_test.dart` fails when the Flutter test
+  // suite is run if you do.
+
+  /// Signs out a leftover anonymous session created by an older build.
   ///
-  /// Strategy: if the user has not signed in with phone/Google yet, sign them
-  /// in anonymously. The anonymous UID is later upgraded / replaced when the
-  /// real phone-verification succeeds.
-  static Future<void> ensureSignedIn() async {
+  /// Removing `signInAnonymously()` stops NEW anonymous sessions, but Firebase
+  /// Auth persists the session token on device — a user upgrading from a build
+  /// that had anonymous sign-in would still carry a valid anonymous identity
+  /// indefinitely. This clears it once, on startup.
+  ///
+  /// Strictly scoped:
+  ///   * signs out ONLY when the current user is anonymous;
+  ///   * never signs out a real (phone / email / Google) user;
+  ///   * never creates a session;
+  ///   * never logs a UID or token.
+  ///
+  /// Never throws and never blocks startup: a cleanup failure must not stop
+  /// the app from opening public screens. Failure is reported as
+  /// [LegacyAnonymousCleanupResult.failed], never as a success.
+  ///
+  /// [gateway] is for tests only; production passes nothing and the real
+  /// [FirebaseAuth] singleton is used. It is resolved lazily so that merely
+  /// calling this in a test never touches `FirebaseAuth.instance`.
+  static Future<LegacyAnonymousCleanupResult> clearLegacyAnonymousSession({
+    AuthSessionGateway? gateway,
+  }) async {
     try {
-      if (_auth.currentUser == null) {
-        await _auth.signInAnonymously();
-        debugPrint('Firebase: signed in anonymously (uid=${_auth.currentUser?.uid})');
+      final g = gateway ?? FirebaseAuthSessionGateway(_auth);
+      final isAnonymous = g.currentUserIsAnonymous;
+
+      if (isAnonymous == null) {
+        return LegacyAnonymousCleanupResult.noSession;
       }
+      if (!isAnonymous) {
+        return LegacyAnonymousCleanupResult.keptAuthenticated;
+      }
+
+      await g.signOut();
+      // No UID, no token — just the fact that a cleanup happened.
+      debugPrint('[auth] cleared a legacy anonymous Firebase session');
+      return LegacyAnonymousCleanupResult.signedOutAnonymous;
     } catch (e) {
-      debugPrint('Firebase anonymous sign-in failed: $e');
+      // Technical, non-sensitive. Deliberately does not include the user
+      // object or any identifier.
+      debugPrint('[auth] legacy anonymous session cleanup failed: $e');
+      return LegacyAnonymousCleanupResult.failed;
     }
   }
 
@@ -112,10 +193,12 @@ class FirebaseAuthService {
         }
       }
     } catch (e) {
-      // Non-fatal — backend signup already succeeded. Just log and move on.
+      // Non-fatal — backend signup already succeeded, and the backend is the
+      // source of truth for identity. Log and move on.
+      //
+      // There is deliberately NO anonymous-sign-in fallback here (P0-SEC-002):
+      // nothing in the app depends on an ambient Firebase session any more.
       debugPrint('Firebase email mirror failed: $e');
-      // Fallback: ensure signed in anonymously so storage works!
-      await ensureSignedIn();
     }
   }
 
@@ -142,9 +225,8 @@ class FirebaseAuthService {
         }
       }
     } catch (e) {
+      // See mirrorEmailSignup — no anonymous fallback (P0-SEC-002).
       debugPrint('Firebase email login mirror failed: $e');
-      // Fallback: ensure signed in anonymously so storage works!
-      await ensureSignedIn();
     }
   }
 }
