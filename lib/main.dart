@@ -23,7 +23,6 @@ import 'package:shoofha/core/services/analytics_service.dart';
 import 'package:shoofha/core/services/remote_config_service.dart';
 import 'package:shoofha/core/services/app_check_service.dart';
 import 'package:shoofha/core/services/google_auth_service.dart';
-import 'package:shoofha/core/services/firebase_auth_service.dart';
 import 'package:shoofha/firebase_options.dart';
 
 Future<void> main() async {
@@ -42,7 +41,10 @@ Future<void> main() async {
       RemoteConfigService.initialize(),
       StripeService.init('pk_test_placeholder'),
       GoogleAuthService.initialize(),   // ✅ Required for google_sign_in v7
-      FirebaseAuthService.ensureSignedIn(), // ✅ Anonymous sign-in so Storage/Firestore rules pass
+      // NOTE(P0-SEC-002): no anonymous Firebase sign-in here. It previously
+      // ran on every launch purely to satisfy `request.auth != null` in the
+      // wide-open Firestore/Storage rules. Those rules are now fail-closed,
+      // and an ambient anonymous identity is a liability, not a requirement.
     ]);
 
   } catch (e) {

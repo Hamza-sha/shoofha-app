@@ -7,22 +7,13 @@ class FirebaseAuthService {
   /// Keeps the verification ID for the current OTP session
   static String? _verificationId;
 
-  /// Ensures there is *some* Firebase Auth session so Storage/Firestore
-  /// security rules that require `request.auth != null` pass.
-  ///
-  /// Strategy: if the user has not signed in with phone/Google yet, sign them
-  /// in anonymously. The anonymous UID is later upgraded / replaced when the
-  /// real phone-verification succeeds.
-  static Future<void> ensureSignedIn() async {
-    try {
-      if (_auth.currentUser == null) {
-        await _auth.signInAnonymously();
-        debugPrint('Firebase: signed in anonymously (uid=${_auth.currentUser?.uid})');
-      }
-    } catch (e) {
-      debugPrint('Firebase anonymous sign-in failed: $e');
-    }
-  }
+  // NOTE(P0-SEC-002): `ensureSignedIn()` — which performed an anonymous
+  // Firebase sign-in at startup — was removed deliberately. It existed only to
+  // satisfy `request.auth != null` in the previously wide-open Firestore and
+  // Storage rules, which made every install a valid identity and turned those
+  // rules into public read/write. The rules are now fail-closed, so no ambient
+  // Firebase session is needed or wanted. Do not reintroduce anonymous sign-in;
+  // `test/security/no_anonymous_auth_test.dart` fails the build if you do.
 
   /// Requests Firebase to send an OTP via SMS
   static Future<void> sendPhoneOtp({
@@ -112,10 +103,12 @@ class FirebaseAuthService {
         }
       }
     } catch (e) {
-      // Non-fatal — backend signup already succeeded. Just log and move on.
+      // Non-fatal — backend signup already succeeded, and the backend is the
+      // source of truth for identity. Log and move on.
+      //
+      // There is deliberately NO anonymous-sign-in fallback here (P0-SEC-002):
+      // nothing in the app depends on an ambient Firebase session any more.
       debugPrint('Firebase email mirror failed: $e');
-      // Fallback: ensure signed in anonymously so storage works!
-      await ensureSignedIn();
     }
   }
 
@@ -142,9 +135,8 @@ class FirebaseAuthService {
         }
       }
     } catch (e) {
+      // See mirrorEmailSignup — no anonymous fallback (P0-SEC-002).
       debugPrint('Firebase email login mirror failed: $e');
-      // Fallback: ensure signed in anonymously so storage works!
-      await ensureSignedIn();
     }
   }
 }
