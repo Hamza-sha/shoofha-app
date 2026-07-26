@@ -201,12 +201,12 @@ warning) and correctly produced `bin/Debug/net8.0/`. The owner should re-run `do
 | # | Criterion | Result | Evidence |
 |---|---|---|---|
 | 1 | No Firebase anonymous user created automatically | **PASS** | 3 call sites removed; guard test red→green |
-| 2 | No blanket rule letting any signed-in user read all chats | **PASS** | `firestore.rules`; 26 emulator tests |
-| 3 | No blanket rule letting any signed-in user write to another store | **PASS** | `storage.rules`; 24 emulator tests |
+| 2 | No blanket rule letting any signed-in user read all chats | **PASS** | `firestore.rules`; Firestore emulator suite (26 tests) |
+| 3 | No blanket rule letting any signed-in user write to another store | **PASS** | `storage.rules`; Storage emulator suite (27 tests) |
 | 4 | Non-participant cannot read a conversation or message | **PASS** | Contained for all; verified |
 | 5 | User cannot read another user's notification | **PASS** | Denied outright |
 | 6 | Store/Product/Reel upload requires proven ownership **or is disabled** | **PASS** (disabled) | All Storage writes denied, avatars included |
-| 7 | Emulator tests cover cross-account access | **PASS** | 50 tests, 28 of which fail on baseline |
+| 7 | Emulator tests cover cross-account access | **PASS** | Current suite: **53 tests**. Historical baseline Red-to-Green measurement: **28 failures out of the original 50-test suite** |
 | 8 | No `pk_test_placeholder` at startup | **PASS** | `main.dart`; literal-scanner test |
 | 9 | Production will not run Stripe without valid config | **PASS** | `canInitializeStripe`; .NET 503s |
 | 10 | Incomplete electronic payment clearly disabled | **PASS** | Visa row disabled with Arabic reason |
@@ -215,7 +215,7 @@ warning) and correctly produced `bin/Debug/net8.0/`. The owner should re-run `do
 | 13 | Relevant tests pass | **PASS** | Current: Flutter 65/65; rules 53/53; .NET 137/138 (1 pre-existing infra) |
 | 14 | No new secrets in git | **PASS** | Scan of changed files returns only doc text and prefix-validators |
 | 15 | Phase 1 report complete | **PASS** | This document + baseline findings |
-| 16 | Small, comprehensible commits | **PASS** | 8 commits, one concern each |
+| 16 | Small, comprehensible commits | **PASS** | Small, comprehensible commits grouped by concern |
 
 ---
 
