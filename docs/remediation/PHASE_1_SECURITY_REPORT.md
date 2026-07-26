@@ -1,8 +1,21 @@
 # Phase 1 — P0 Security Containment & Release Safety
 
 **Baseline commit:** `3de2096076492a9919ddfa3e04dd8c373fe4f884` (verified before any edit; working tree clean)
-**Branch:** `fix/p0-security-containment-01` — pushed; [Draft PR #1](https://github.com/Hamza-sha/shoofha-app/pull/1) open for review. **Not merged. Rules not deployed. `main` unchanged.**
-**Review status:** first review returned REQUEST CHANGES — KEEP AS DRAFT. Those findings are addressed in the `fix(review)` commit; see §11.
+**Status: MERGED into `main`** via [PR #1](https://github.com/Hamza-sha/shoofha-app/pull/1) on 2026-07-26, after three review rounds, using a merge commit so the security and review history is preserved.
+
+| | |
+|---|---|
+| **Approved head before merge** | `0f7a825ed6629a7d70d483f094caebdec282284e` |
+| **Merge commit** | `e5e17d53a1597e7678c2247ee3ebea6bd7b4f738` |
+| **Branch** | `fix/p0-security-containment-01` — retained, not deleted |
+
+> **Merged is not deployed.** **Firebase rules deployment remains PENDING** — the live project still
+> serves the old open rules, so the production exposure described below is **unchanged** until
+> `firebase deploy --only firestore:rules,storage --project shoofha-d4705` is run.
+> **Production application deployment also remains PENDING.** Steps and blockers:
+> [`PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md`](PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md).
+
+**Review status:** Round 1 REQUEST CHANGES → Round 2 SECURITY CODE PASS (doc fixes) → Round 3 APPROVED FOR MERGE. Round 1 findings are addressed in the `fix(review)` commit; see §11.
 **Date:** 2026-07-26
 **Companion document:** [`PHASE_1_BASELINE_FINDINGS.md`](PHASE_1_BASELINE_FINDINGS.md) — pre-fix evidence table
 
@@ -315,8 +328,9 @@ git diff main...fix/p0-security-containment-01
 
 Plus the review-response commit (see §11).
 
-**Pushed to GitHub. [Draft PR #1](https://github.com/Hamza-sha/shoofha-app/pull/1) open.
-No merge performed. No rules deployed. `main` unchanged.**
+**Merged into `main` via [PR #1](https://github.com/Hamza-sha/shoofha-app/pull/1) — merge commit
+`e5e17d53a1597e7678c2247ee3ebea6bd7b4f738`. Rules deployment and application deployment both remain
+PENDING; chat, electronic payment and direct Firebase uploads remain disabled; Phase 2 not started.**
 
 ---
 
