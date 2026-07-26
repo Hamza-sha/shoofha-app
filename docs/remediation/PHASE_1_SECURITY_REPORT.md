@@ -241,12 +241,19 @@ warning) and correctly produced `bin/Debug/net8.0/`. The owner should re-run `do
 1. **Chat is unavailable in-app.** The largest functional cost of Phase 1. Users see an explicit
    Arabic message. Resolving this needs decision **D1**.
 2. **The Anonymous provider is probably still enabled in the Firebase console.** Code no longer uses
-   it, but until the owner disables it, an attacker could still mint an anonymous session manually.
-   Harmless against the new rules, but it should be turned off. **Owner action.**
-3. **The new rules are not deployed.** The repository is fixed; the live Firebase project is still
-   **not verified** — the CLI is unauthenticated and the Console was not checked. If the live rules
-   still match the baseline repository rules, the exposure remains active. Verifying, backing up and
-   then deploying is the highest-priority owner action.
+   it, but until the owner disables it, an anonymous session can still be minted manually. Against
+   the reviewed rules such a session no longer reaches the contained P0 paths (chats,
+   conversations, notifications, chat attachments, direct Storage writes), though it can still read
+   its own Firebase-UID-scoped `users` document, and public storefront assets remain publicly
+   readable — so the residual capability is small but not zero. Disabling the provider prevents
+   **new** anonymous sign-ins; it does not by itself sign out existing sessions or revoke tokens.
+   **Owner action** — sequence it after shipping the app build with `clearLegacyAnonymousSession()`;
+   see the runbook §G.
+3. **The new rules are not deployed.** The repository is fixed, but **what the live Firebase
+   project is currently serving has not been verified** — the CLI is unauthenticated and the Console
+   was not checked. If the live rules still match the open baseline repository rules, the confirmed
+   exposure remains active. Verifying and backing up the live rulesets, then deploying, is the
+   highest-priority owner action.
 4. **Firebase service-account keys still require rotation** (pre-existing, `SECURITY_BLOCKERS.md` #2).
 5. **Password mirroring into Firebase Auth persists** — a second credential store holding user
    passwords. Deferred (touches login UX); recommended for Phase 2.

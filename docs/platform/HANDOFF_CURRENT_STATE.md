@@ -93,8 +93,11 @@ and [`docs/remediation/PHASE_1_BASELINE_FINDINGS.md`](../remediation/PHASE_1_BAS
      remains active. Blocked on Firebase CLI authentication, live-ruleset verification, and a
      Storage bucket check; see the runbook.
   2. **Disable the Anonymous provider** in the Firebase Console — do this *after* shipping the app
-     build containing `clearLegacyAnonymousSession()`, so persisted anonymous sessions are signed
-     out cleanly rather than stranded.
+     build containing `clearLegacyAnonymousSession()`. The two do different jobs: the app build
+     clears persisted anonymous auth state on older clients at startup, while disabling the provider
+     prevents **new** anonymous sign-in operations. Disabling it does **not** by itself sign out
+     existing sessions or revoke their tokens; token revocation and anonymous-user deletion would be
+     separate owner-controlled operations and are out of scope.
   3. **Rotate the Firebase service-account key** (pre-existing item).
 
 ## Milestone UX2A — Design System & Core Navigation Redesign (PASS — 2026-07-21)

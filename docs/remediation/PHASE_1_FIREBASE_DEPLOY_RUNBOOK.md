@@ -425,18 +425,42 @@ legitimate restore target depends entirely on what the comparison in BLOCKER 2 s
 ## G. Anonymous Provider plan — NOT part of this deployment
 
 The Anonymous sign-in provider is **not** disabled here, and nothing in this runbook changes Firebase
-Console settings. Recommended order for a later, separate task:
+Console settings.
 
-1. **Deploy the fail-closed rules** (this runbook).
-2. **Smoke test** (§D).
-3. **Ship the application version containing `clearLegacyAnonymousSession()`.** This must come *after*
-   the rules and *before* disabling the provider — it is what signs out anonymous sessions already
-   persisted on users' devices. Disabling the provider first would leave those tokens stranded
-   instead of cleanly signed out.
-4. **Verify real login methods** (phone, email, Google) on a real device.
-5. **Disable the Anonymous provider** in Firebase Console → Authentication → Sign-in method.
-6. **Re-test login and app startup**, including a cold start on a device that previously held an
+### What disabling the provider actually does — be precise
+
+> **Disabling the Anonymous provider prevents new anonymous sign-in operations. It must not be
+> described as automatically signing out existing anonymous sessions or revoking their tokens.**
+>
+> **Shipping the application build containing `clearLegacyAnonymousSession()` first ensures that
+> older clients clear persisted anonymous authentication state on startup.**
+>
+> **Explicit session-token revocation, account disabling, or anonymous-user deletion would be
+> separate owner-controlled operations and are not part of this runbook.**
+
+That distinction drives the ordering below: the app build is what clears client-side auth state, and
+the Console toggle is what stops new anonymous identities being created. They do different jobs, and
+neither one substitutes for the other.
+
+Do **not** claim that disabling the provider on its own signs out current sessions, invalidates
+refresh tokens, deletes anonymous users, or leaves tokens "stranded". None of that is established
+here, and none of it is required for this rollout.
+
+### Recommended order — a later, separate task
+
+1. **Verify and back up the live rules and buckets** (BLOCKERS 2 and 3).
+2. **Deploy the fail-closed rules** (this runbook, §B).
+3. **Run the Group A live-rules smoke tests** (§D Group A).
+4. **Ship the candidate app build containing `clearLegacyAnonymousSession()`** — this is what clears
+   persisted anonymous authentication state on older clients at startup.
+5. **Verify real login methods** (phone, email, Google) **and cleanup behaviour** on a real device.
+6. **Disable the Anonymous provider separately**, in Firebase Console → Authentication → Sign-in
+   method. This blocks *new* anonymous sign-ins; it is not a cleanup mechanism.
+7. **Re-test startup and authentication**, including a cold start on a device that previously held an
    anonymous session.
+
+Token revocation and anonymous-user deletion are deliberately **not** steps here. If the owner later
+decides either is warranted, that is a separate, owner-controlled decision with its own plan.
 
 ### What an anonymous identity can and cannot do under the reviewed rules
 
