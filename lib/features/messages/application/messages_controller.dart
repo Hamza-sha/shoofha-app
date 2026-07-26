@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shoofha/core/config/feature_gates.dart';
 import 'package:shoofha/core/services/firebase_chat_service.dart';
 import 'package:shoofha/features/auth/shared/providers.dart';
 import 'package:shoofha/features/messages/domain/message_models.dart';
@@ -77,7 +78,22 @@ class MessagesController extends StateNotifier<MessagesState> {
     return user.id;
   }
 
+  /// User-facing reason shown while Firestore chat is contained (P0-SEC-001).
+  static const String chatUnavailableMessage =
+      'المحادثات غير متاحة حالياً. نعمل على تفعيلها قريباً.';
+
   Future<void> _autoSetRoleAndInit() async {
+    // P0-SEC-001 containment: Firestore chat paths are denied by
+    // firestore.rules, so opening a listener would only produce a permanent
+    // spinner followed by a permission error. Surface the reason immediately
+    // and issue no Firestore call at all.
+    if (!FeatureGates.firebaseChatEnabled) {
+      if (mounted) {
+        state = state.copyWith(isLoading: false, error: chatUnavailableMessage);
+      }
+      return;
+    }
+
     final user = ref.read(authNotifierProvider).user;
     if (user == null) return;
     if (user.isMerchant) {
@@ -97,6 +113,13 @@ class MessagesController extends StateNotifier<MessagesState> {
   }
 
   void _initConversationsListener() {
+    if (!FeatureGates.firebaseChatEnabled) {
+      if (mounted) {
+        state = state.copyWith(isLoading: false, error: chatUnavailableMessage);
+      }
+      return;
+    }
+
     _convosSubscription?.cancel();
     final id = _chatIdentityId;
     if (id.isEmpty) return;
@@ -115,6 +138,7 @@ class MessagesController extends StateNotifier<MessagesState> {
 
   /// Start listening to messages for a specific conversation.
   void listenToMessages(String conversationId) {
+    if (!FeatureGates.firebaseChatEnabled) return;
     if (_msgSubscriptions.containsKey(conversationId)) return;
 
     _msgSubscriptions[conversationId] = FirebaseChatService.getMessagesStream(
@@ -153,6 +177,12 @@ class MessagesController extends StateNotifier<MessagesState> {
     required String storeId,
     required String storeName,
   }) async {
+    // Fail loudly rather than returning a fabricated chat id that no
+    // subsequent call could use.
+    if (!FeatureGates.firebaseChatEnabled) {
+      throw StateError(chatUnavailableMessage);
+    }
+
     // Pass the customer's name so the merchant's inbox / chat header can
     // show who's writing instead of always falling back to the store name.
     final me = ref.read(authNotifierProvider).user;
@@ -176,6 +206,13 @@ class MessagesController extends StateNotifier<MessagesState> {
     required String conversationId,
     required String content,
   }) async {
+    // Never report a send as successful while chat is contained, and never
+    // issue the Firestore write in the first place.
+    if (!FeatureGates.firebaseChatEnabled) {
+      state = state.copyWith(error: chatUnavailableMessage);
+      return false;
+    }
+
     try {
       // Single source of truth — _chatIdentityId already encodes the
       // role-aware switch (storeId for merchants, userId for customers).
@@ -192,6 +229,7 @@ class MessagesController extends StateNotifier<MessagesState> {
   }
 
   Future<void> markConversationAsRead(String conversationId) async {
+    if (!FeatureGates.firebaseChatEnabled) return;
     await FirebaseChatService.markAsRead(conversationId);
   }
 

@@ -2,6 +2,17 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shoofha/core/config/feature_gates.dart';
+
+/// Thrown when a direct Firebase Storage upload is attempted while
+/// `directFirebaseUploadsEnabled` is false (P0-SEC-003).
+class DirectUploadDisabledException implements Exception {
+  final String message;
+  const DirectUploadDisabledException(this.message);
+
+  @override
+  String toString() => message;
+}
 
 /// Firebase Storage service for uploading images and videos.
 ///
@@ -12,6 +23,21 @@ import 'package:image_picker/image_picker.dart';
 ///   chat/{conversationId}/{timestamp}.jpg
 class FirebaseStorageService {
   static final FirebaseStorage _storage = FirebaseStorage.instance;
+
+  /// Single choke point for the containment gate (P0-SEC-003).
+  ///
+  /// This class currently has no callers — real uploads go through the
+  /// authenticated REST endpoint in `lib/core/api/upload_api.dart`. The guard
+  /// exists so that wiring one of these methods into a screen fails loudly and
+  /// immediately instead of quietly reintroducing unauthenticated writes if
+  /// `storage.rules` were ever relaxed.
+  static void _assertDirectUploadsEnabled() {
+    if (!FeatureGates.directFirebaseUploadsEnabled) {
+      throw const DirectUploadDisabledException(
+        'رفع الملفات المباشر غير متاح. يجب الرفع عبر خادم شوفها.',
+      );
+    }
+  }
 
   // ── Store Images ──
 
@@ -101,6 +127,8 @@ class FirebaseStorageService {
     required Uint8List data,
     String? contentType,
   }) async {
+    _assertDirectUploadsEnabled();
+
     final ref = _storage.ref(path);
     final metadata = contentType != null
         ? SettableMetadata(contentType: contentType)
@@ -113,6 +141,7 @@ class FirebaseStorageService {
 
   /// Delete a file by its full Storage path
   static Future<void> deleteFile(String path) async {
+    _assertDirectUploadsEnabled();
     try {
       await _storage.ref(path).delete();
     } catch (e) {
@@ -122,6 +151,7 @@ class FirebaseStorageService {
 
   /// Delete a file by its download URL
   static Future<void> deleteByUrl(String url) async {
+    _assertDirectUploadsEnabled();
     try {
       final ref = _storage.refFromURL(url);
       await ref.delete();
@@ -137,6 +167,8 @@ class FirebaseStorageService {
     XFile file, {
     String? contentType,
   }) async {
+    _assertDirectUploadsEnabled();
+
     final ref = _storage.ref(path);
 
     UploadTask task;
