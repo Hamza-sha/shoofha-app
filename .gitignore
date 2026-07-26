@@ -20,6 +20,14 @@ android/app/*.jks
 android/app/*.keystore
 shoofha-release.jks
 
+# Node dependencies (Firebase rules test harness)
+node_modules/
+firebase-tests/node_modules/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+storage-debug.log
+
 # Miscellaneous
 *.class
 *.log

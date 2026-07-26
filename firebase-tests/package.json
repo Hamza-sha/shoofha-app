@@ -1,0 +1,16 @@
+{
+  "name": "shoofha-firebase-rules-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Firestore + Storage security rules tests for Shoofha (P0-SEC-001 / P0-SEC-003)",
+  "type": "module",
+  "scripts": {
+    "test": "firebase emulators:exec --project shoofha-test --only firestore,storage \"vitest run\"",
+    "test:watch": "firebase emulators:exec --project shoofha-test --only firestore,storage \"vitest\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.1.0",
+    "vitest": "^2.1.8"
+  }
+}
