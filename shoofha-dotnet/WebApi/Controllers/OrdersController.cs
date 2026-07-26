@@ -11,6 +11,7 @@ using Stripe;
 using Shoofha.Application.DTOs;
 using Shoofha.Application.Interfaces;
 using Shoofha.Domain.Entities;
+using Shoofha.Domain.Payments;
 using Shoofha.Infrastructure.Data;
 using Shoofha.WebApi.Filters;
 
@@ -159,6 +160,17 @@ namespace Shoofha.WebApi.Controllers
             var store = await _db.Stores.FindAsync(req.StoreId);
             if (store == null) return Error(404, "STORE_NOT_FOUND", "المتجر غير موجود");
 
+            // P1-PAY-VOCAB: normalise the payment method to the canonical
+            // vocabulary before anything branches on it. The client sends
+            // "stripe"/"cod", this controller used to test == "card", and two DTOs
+            // defaulted to two other spellings — so the card branch was
+            // unreachable from the real client and COD worked only because it also
+            // failed that comparison. An unrecognised value is rejected rather than
+            // defaulted: defaulting to COD would create a plausible-looking unpaid
+            // order, and defaulting to card would attempt an unrequested charge.
+            if (!PaymentMethods.TryNormalize(req.PaymentMethod, out var paymentMethod))
+                return Error(400, "PAYMENT_METHOD_INVALID", "طريقة الدفع غير مدعومة");
+
             var buyerAccount = await _db.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == _ctx.AccountId);
             var buyerUser = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == _ctx.UserId);
             var deliveryFee = _config.GetValue<double?>("Checkout:DeliveryFeePerStore") ?? 1.5;
@@ -178,7 +190,7 @@ namespace Shoofha.WebApi.Controllers
                     Currency = "JOD",
                     DeliveryAddress = req.DeliveryAddress,
                     Notes = req.Notes,
-                    PaymentMethod = req.PaymentMethod,
+                    PaymentMethod = paymentMethod, // canonical, never the raw client string
                     Status = "pending",
                     IsPaid = false
                 };
@@ -227,7 +239,7 @@ namespace Shoofha.WebApi.Controllers
                 await _db.SaveChangesAsync();
 
                 string? clientSecret = null;
-                if (req.PaymentMethod.ToLower() == "card")
+                if (PaymentMethods.IsCard(order.PaymentMethod))
                 {
                     // P0-PAY-CONTAINMENT: fail closed when Stripe is not
                     // configured. This previously fell back to the literal
@@ -247,20 +259,71 @@ namespace Shoofha.WebApi.Controllers
 
                     StripeConfiguration.ApiKey = stripeSecret;
 
+                    // P1-PAY-CURRENCY: the amount is now derived from the ORDER's
+                    // own currency instead of a hardcoded "usd".
+                    //
+                    // The previous expression was `Amount = (long)(order.Total * 100)`
+                    // with `Currency = "usd"`, on a row written as JOD. Two bugs at
+                    // once: a dinar total charged as dollars, and `* 100` applied to
+                    // a THREE-decimal currency (1 JOD = 1000 fils), which
+                    // undercharges by 10x. PaymentCurrency owns the exponent table.
+                    long amountMinorUnits;
+                    try
+                    {
+                        amountMinorUnits = PaymentCurrency.ToMinorUnits(
+                            (decimal)order.Total, order.Currency);
+                    }
+                    catch (Exception ex) when (
+                        ex is NotSupportedException or InvalidOperationException or ArgumentException)
+                    {
+                        // Never guess an amount. Roll back rather than charge a
+                        // figure we cannot compute exactly.
+                        await transaction.RollbackAsync();
+                        Console.WriteLine($"[PAYMENT] Amount conversion refused: {ex.GetType().Name}");
+                        return Error(503, "PAYMENTS_UNAVAILABLE",
+                            "الدفع الإلكتروني غير متاح حالياً. يرجى اختيار الدفع عند الاستلام.");
+                    }
+
+                    if (!PaymentCurrency.IsStripeSubmittable(
+                            amountMinorUnits, order.Currency, out var reason))
+                    {
+                        // e.g. a JOD amount that is not a multiple of 10 fils.
+                        // Stripe would reject it opaquely; refuse locally instead.
+                        await transaction.RollbackAsync();
+                        Console.WriteLine($"[PAYMENT] Amount not submittable: {reason}");
+                        return Error(503, "PAYMENTS_UNAVAILABLE",
+                            "الدفع الإلكتروني غير متاح حالياً. يرجى اختيار الدفع عند الاستلام.");
+                    }
+
                     var options = new PaymentIntentCreateOptions
                     {
-                        Amount = (long)(order.Total * 100), // in cents
-                        Currency = "usd",
+                        Amount = amountMinorUnits,
+                        Currency = order.Currency.ToLowerInvariant(),
                         PaymentMethodTypes = new List<string> { "card" },
                         Metadata = new Dictionary<string, string>
                         {
                             { "order_id", order.Id },
-                            { "buyer_account_id", _ctx.AccountId }
+                            { "buyer_account_id", _ctx.AccountId },
+                            // Recorded so a webhook can verify the amount it is told
+                            // about against what we actually asked for.
+                            { "expected_amount_minor", amountMinorUnits.ToString() },
+                            { "expected_currency", order.Currency }
                         }
                     };
 
                     var service = new PaymentIntentService();
-                    var intent = await service.CreateAsync(options);
+
+                    // P1-PAY-IDEMPOTENCY: keyed on the order id, so a retried
+                    // request (client retry, proxy replay, our own retry policy)
+                    // returns the SAME PaymentIntent instead of creating a second
+                    // one. Without this a network blip during checkout could leave
+                    // two intents against one order and double-charge the buyer.
+                    var requestOptions = new RequestOptions
+                    {
+                        IdempotencyKey = $"order_intent_{order.Id}"
+                    };
+
+                    var intent = await service.CreateAsync(options, requestOptions);
 
                     order.StripePaymentIntentId = intent.Id;
                     clientSecret = intent.ClientSecret;
