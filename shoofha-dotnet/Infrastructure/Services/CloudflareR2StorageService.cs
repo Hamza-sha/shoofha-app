@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using Amazon.S3;
 using Amazon.S3.Model;
@@ -89,6 +90,48 @@ namespace Shoofha.Infrastructure.Services
                 BucketName = _bucketName,
                 Key = key
             });
+        }
+
+        public string PublicUrlFor(string objectKey) =>
+            $"{_publicUrl.TrimEnd('/')}/{objectKey.TrimStart('/')}";
+
+        public async Task<string> UploadObjectAsync(
+            Stream content,
+            string objectKey,
+            string contentType,
+            CancellationToken cancellationToken = default)
+        {
+            var request = new PutObjectRequest
+            {
+                BucketName = _bucketName,
+                Key = objectKey,
+                InputStream = content,
+                ContentType = contentType,
+                DisablePayloadSigning = true // Critical for Cloudflare R2 compatibility
+            };
+
+            await _s3Client.Value.PutObjectAsync(request, cancellationToken);
+            return PublicUrlFor(objectKey);
+        }
+
+        public async Task DeleteObjectAsync(
+            string objectKey,
+            CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrWhiteSpace(objectKey)) return;
+            if (!IsConfigured)
+            {
+                // Deliberately not an exception: this is the rollback path, and
+                // throwing here would mask the original failure being rolled back.
+                _logger.LogWarning("DeleteObjectAsync skipped: R2 not configured.");
+                return;
+            }
+
+            await _s3Client.Value.DeleteObjectAsync(new DeleteObjectRequest
+            {
+                BucketName = _bucketName,
+                Key = objectKey
+            }, cancellationToken);
         }
     }
 
