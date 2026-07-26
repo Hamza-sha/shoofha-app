@@ -2,7 +2,33 @@ rules_version = '2';
 
 // ══════════════════════════════════════════════════════════════════
 //  Shoofha — Firebase Storage Security Rules
-//  Paths: stores/, products/, reels/, chat/
+//
+//  POSTURE: FAIL-CLOSED CONTAINMENT (Phase 1 — P0-SEC-003)
+//
+//  Every write path below used to be gated on `isSignedIn()` plus a
+//  MIME/size check and NOTHING ELSE. There was no ownership predicate at
+//  all, so any signed-in party could overwrite any store's logo, any
+//  product's images and any merchant's reel video — brand defacement and
+//  offensive-content injection into a live storefront. `chat/**` was
+//  worse: writable with no content-type restriction at all, i.e. arbitrary
+//  file types (HTML/SVG) served from the project's trusted bucket domain.
+//
+//  Ownership cannot be proven inside these rules: `storeId`, `productId`
+//  and `conversationId` in the path are backend PostgreSQL UUIDs, while
+//  `request.auth.uid` is a Firebase UID from an unrelated namespace, with
+//  no mapping between them anywhere in the repo. Storage rules also cannot
+//  query Firestore, so no lookup workaround exists.
+//
+//  Cost of closing these paths: ZERO user-visible behaviour.
+//  lib/core/services/firebase_storage_service.dart has NO callers in lib/
+//  (verified). All real uploads go through the authenticated REST endpoint
+//  in lib/core/api/upload_api.dart (/upload/image, /upload/video), where
+//  the server can and does authenticate the caller.
+//
+//  TO LIFT THIS CONTAINMENT: issue signed upload URLs from .NET after a
+//  server-side ownership check, or keep using the REST upload endpoint
+//  with server-side MIME/size validation. Do not re-open direct client
+//  writes without a trustworthy identity binding.
 // ══════════════════════════════════════════════════════════════════
 service firebase.storage {
   match /b/{bucket}/o {
@@ -12,53 +38,68 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    function isImage() {
-      return request.resource.contentType.matches('image/.*');
-    }
-
-    function isVideo() {
-      return request.resource.contentType.matches('video/.*');
+    // Explicit allowlist, not a `image/.*` wildcard. The wildcard admitted
+    // image/svg+xml, which is script-bearing and dangerous when served from
+    // a trusted domain.
+    function isAllowedImage() {
+      return request.resource.contentType in [
+        'image/jpeg',
+        'image/png',
+        'image/webp'
+      ];
     }
 
     function underSize(maxMB) {
       return request.resource.size < maxMB * 1024 * 1024;
     }
 
-    // ── Store logos / covers ─────────────────────────────────────
-    // Anyone can view; only signed-in users can upload (≤10MB image)
+    // ── Store logos / covers — WRITES CONTAINED ──────────────────
+    // Read stays public: these are public storefront assets, and existing
+    // objects must keep rendering for users on older builds.
     match /stores/{storeId}/{allPaths=**} {
-      allow read: if true;
-      allow write: if isSignedIn() && isImage() && underSize(10);
+      allow read:  if true;
+      allow write: if false;
     }
 
-    // ── Product images ───────────────────────────────────────────
+    // ── Product images — WRITES CONTAINED ────────────────────────
     match /products/{productId}/{allPaths=**} {
-      allow read: if true;
-      allow write: if isSignedIn() && isImage() && underSize(10);
+      allow read:  if true;
+      allow write: if false;
     }
 
-    // ── Reels (videos + thumbnails) ──────────────────────────────
-    // Public read; merchant uploads video (≤80MB) or thumb (≤5MB)
-    match /reels/{storeId}/{fileName} {
-      allow read: if true;
-      allow write: if isSignedIn()
-                   && (
-                        (isVideo() && underSize(80)) ||
-                        (isImage() && underSize(5))
-                      );
+    // ── Reels — WRITES CONTAINED ─────────────────────────────────
+    match /reels/{storeId}/{allPaths=**} {
+      allow read:  if true;
+      allow write: if false;
     }
 
-    // ── Chat attachments ─────────────────────────────────────────
-    // Only signed-in users can read/write chat files
+    // ── Chat attachments — FULLY CONTAINED ───────────────────────
+    // Read is denied too, not just write: chat attachments are private
+    // content and reads were previously open to every signed-in user.
     match /chat/{conversationId}/{allPaths=**} {
-      allow read: if isSignedIn();
-      allow write: if isSignedIn() && underSize(15);
+      allow read, write: if false;
     }
 
-    // ── User profile avatars ─────────────────────────────────────
+    // ── User avatars — the one genuinely provable ownership case ─
+    // The path segment IS the Firebase UID, so `request.auth.uid == userId`
+    // compares matching namespaces and is a real authorization check.
+    //
+    // Hardened beyond the original rule:
+    //   - explicit MIME allowlist (no SVG)
+    //   - create-only for a given object: `resource == null` prevents
+    //     overwriting a file that already exists, so one user can never
+    //     clobber another's stored object even if a path were reused
+    //   - no delete (avatars are replaced by writing a new object)
     match /avatars/{userId}/{allPaths=**} {
       allow read: if true;
-      allow write: if isSignedIn() && isImage() && underSize(5) && request.auth.uid == userId;
+
+      allow create: if isSignedIn()
+                    && request.auth.uid == userId
+                    && isAllowedImage()
+                    && underSize(5)
+                    && resource == null;
+
+      allow update, delete: if false;
     }
 
     // ── Default deny ─────────────────────────────────────────────
