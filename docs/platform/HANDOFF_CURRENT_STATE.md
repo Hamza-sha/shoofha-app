@@ -88,8 +88,10 @@ and [`docs/remediation/PHASE_1_BASELINE_FINDINGS.md`](../remediation/PHASE_1_BAS
 - **Chat is unavailable in-app** as a direct, accepted consequence — it shows an explicit Arabic
   message rather than a spinner.
 - **CRITICAL OWNER ACTIONS (still outstanding after the merge):**
-  1. **Deploy the rules** — the live project still runs the old open rules. Blocked on Firebase CLI
-     authentication and a storage-bucket check; see the runbook.
+  1. **Deploy the reviewed rules only after verifying and backing up the currently deployed live
+     rulesets.** If the live rules still match the open baseline rules, the confirmed exposure
+     remains active. Blocked on Firebase CLI authentication, live-ruleset verification, and a
+     Storage bucket check; see the runbook.
   2. **Disable the Anonymous provider** in the Firebase Console — do this *after* shipping the app
      build containing `clearLegacyAnonymousSession()`, so persisted anonymous sessions are signed
      out cleanly rather than stranded.

@@ -204,7 +204,7 @@ storage) that is not available here.
 | Docker compose build/up | Not attempted — outside Phase 1 scope and requires Docker Desktop running plus a populated `.env`. | `docker compose --env-file .env config && docker compose up -d` |
 | `dotnet test` full green | Requires PostgreSQL on `127.0.0.1:5432`. | Start Postgres (or `docker compose up -d postgres`), then `cd shoofha-dotnet.Tests && dotnet test` |
 | Device / emulator run (V2058) | No device attached in this environment; UI containment states not visually confirmed. | `flutter run -d V2058 --dart-define=API_BASE=http://192.168.1.137:8080/api/v1` |
-| Deploying the new rules | Deployment is an owner action and affects the live project. | `firebase deploy --only firestore:rules,storage` (run `firebase-tests` first) |
+| Deploying the new rules | Deployment is an owner action and affects the live Firebase project. | `firebase deploy --only firestore:rules,storage --project shoofha-d4705` — but first clear the three blockers in [`PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md`](PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md) |
 
 **Note on the .NET SDK:** the project targets **.NET 8**, but only a **.NET 10 preview SDK**
 (`10.0.200-preview`) is installed here. The build succeeded and emitted `NETSDK1057` (preview
@@ -266,7 +266,7 @@ warning) and correctly produced `bin/Debug/net8.0/`. The owner should re-run `do
 
 | # | Decision | Blocking |
 |---|---|---|
-| **1** | **Deploy the new rules** to the live project. Until this runs, production is still exposed. | Everything |
+| **1** | **Verify and back up the currently deployed live rulesets, then deploy the reviewed rules.** The live rules have not been inspected; **if** they still match the open baseline, the confirmed exposure remains active. | Everything |
 | **2** | **Permanent chat owner** — .NET custom tokens (keep Firestore) vs. .NET REST/SignalR (retire it). | Re-enabling chat |
 | **3** | **Disable the Anonymous provider** in the Firebase console. | Defence in depth |
 | **4** | **Stripe:** supply a real publishable key and confirm Stripe supports **JOD** — the server currently hardcodes `usd` while prices are JOD. | Phase 3 payments |

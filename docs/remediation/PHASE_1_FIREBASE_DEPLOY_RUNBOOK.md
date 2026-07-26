@@ -263,8 +263,47 @@ validates what the deploy actually changed. Group B validates the merged app bui
 ### Group A — LIVE RULES TESTS
 
 Run immediately after the rules deploy, against the live project. These need **no** new app build —
-run them from the Firebase Console, a scratch client, or any existing build. **Expected failures are
-successes here.**
+run them through an unprivileged Firebase mobile/web **client** SDK, or an instrumented
+candidate/existing client build, using non-admin test identities. **Expected failures are successes
+here.**
+
+#### LIVE RULES TESTING REQUIREMENTS
+
+Security Rules are enforced on **client** requests. Privileged access paths bypass them entirely, so
+testing through one proves nothing about what a real user can do — and would produce a false pass.
+
+**Must:**
+
+- Use a Firebase **mobile/web client SDK** — not an admin or server library.
+- Use **real, unprivileged Firebase Auth test identities**.
+- Use **at least two distinct identities**, so self-access and cross-user denial are genuinely
+  different subjects (A-6 vs A-7 are meaningless with only one identity).
+- Include an **unauthenticated** context as well, where the test calls for it.
+
+**Must not:**
+
+- ❌ **Firebase Admin SDK** — it bypasses Security Rules by design.
+- ❌ **Google Cloud server client libraries** (e.g. server-side Firestore/Storage clients).
+- ❌ **Service-account credentials** of any kind.
+- ❌ Treating **privileged Firebase Console data access** (browsing documents or files in the Console)
+  as evidence of a client Security Rules outcome. The Console reads with elevated privilege; seeing
+  or not seeing a document there says nothing about whether a client can.
+
+**Rules Playground:** useful as a *supplementary* check and good for quickly localising which rule
+matched. It is a simulator, not the live request path — **final verification must be a real
+unprivileged client request against the live Firebase project.**
+
+**Logging — record only:**
+
+| Field | Example |
+|---|---|
+| operation | `read` / `write` / `delete` |
+| rule path category | `chats/{id}`, `avatars/{uid}`, `stores/**` — **category, not a real id** |
+| auth context type | `unauthenticated` / `authenticated-self` / `authenticated-other` |
+| result | `allow` / `deny` |
+
+**Never record** UIDs, tokens, document contents, file contents, real document paths containing
+identifiers, conversation IDs, or any personal data — in test output, tickets, or chat.
 
 | # | Check | Expected |
 |---|---|---|
@@ -363,10 +402,23 @@ delete `fix/p0-security-containment-01`, which is retained for reference.
 
 ### Ruleset history
 
-Firebase Console keeps a ruleset version history and can republish a previous version. **Treat this
-as a loaded weapon:** the previous version is the open ruleset. Availability in the Console is not
-authorisation to use it. Keep the BLOCKER 2 backup purely as a record of what the live project was
-serving, not as a restore target.
+Firebase Console keeps a ruleset version history and can republish a previous version. Treat that
+capability carefully, and reason about it precisely:
+
+- **The known open baseline rules must never be republished automatically**, under any
+  circumstances, as part of a rollback procedure.
+- **The immediately previous live ruleset is currently unknown** — it has not been inspected
+  (BLOCKER 2). It may or may not be the open baseline; assuming either way is unsupported.
+- **Inspect and compare it before treating it as any kind of rollback candidate.**
+- **If it matches the known open baseline**, restoring it requires **explicit written owner
+  approval** and an accepted, documented decision to reinstate the known P0 exposure.
+- **If it differs from the baseline**, it is an unreviewed ruleset — review it independently on its
+  own merits before using it. "Not the baseline" does not mean "safe".
+- **Ruleset history is evidence and recovery material, not automatic authorization to restore a
+  version.** Availability in the Console is not permission.
+
+Keep the BLOCKER 2 backup as a record of what the live project was serving. Whether it is ever a
+legitimate restore target depends entirely on what the comparison in BLOCKER 2 shows.
 
 ---
 
@@ -386,8 +438,26 @@ Console settings. Recommended order for a later, separate task:
 6. **Re-test login and app startup**, including a cold start on a device that previously held an
    anonymous session.
 
-Step 5 is safe only once step 3 has rolled out widely enough. Until then the provider is harmless
-against the new rules — an anonymous identity grants nothing — so there is no urgency to rush it.
+### What an anonymous identity can and cannot do under the reviewed rules
+
+State this precisely — **do not claim it grants nothing:**
+
+> Against the reviewed rules, an anonymous identity no longer grants access to the contained P0
+> paths: `chats`, `conversations`, `notifications`, chat attachments, or direct Storage writes.
+>
+> It **may still** access its own Firebase-UID-scoped `users/{request.auth.uid}` document, and
+> **public storefront assets remain publicly readable** (`stores/`, `products/`, `reels/`,
+> `avatars/` — readable by anyone, authenticated or not).
+
+So the residual capability is small but **not zero**. The reasons to disable the provider later are
+therefore hygiene rather than emergency:
+
+- remove an identity type the product does not need or use;
+- reduce attack surface and auth-state complexity;
+- prevent any future code from quietly depending on an ambient anonymous session.
+
+Step 5 is safe only once step 3 has rolled out widely enough, and since the contained P0 paths are
+already closed to anonymous sessions, there is no need to rush it.
 
 ---
 
