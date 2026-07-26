@@ -45,6 +45,12 @@ Future<void> main() async {
     // It never throws and never blocks startup.
     await FirebaseAuthService.clearLegacyAnonymousSession();
 
+    // Attach App Check tokens to outgoing API calls. Until this existed the
+    // App Check SDK was initialized but its token was never fetched or sent, so
+    // it gave the backend no protection whatsoever. Wired as a callback to keep
+    // ApiClient free of any Firebase dependency.
+    ApiClient.appCheckTokenProvider = AppCheckService.getToken;
+
     // Initialize Firebase services in parallel where possible
     await Future.wait([
       CrashlyticsService.initialize(),

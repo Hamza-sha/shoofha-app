@@ -83,6 +83,21 @@ class ApiClient {
   // ✅ Active Account ID for X-Shoofha-Account-Id header injection
   static String? activeAccountId;
 
+  /// Supplies the Firebase App Check token attached as `X-Firebase-AppCheck`.
+  ///
+  /// Injected as a callback (wired in `main.dart` to `AppCheckService.getToken`)
+  /// rather than imported directly, so `ApiClient` keeps no dependency on
+  /// Firebase. `FirebaseAppCheck.instance` throws unless an app has been
+  /// initialized, which would make every unit test that touches `ApiClient`
+  /// require a Firebase runtime.
+  ///
+  /// Left null in tests, where no header is sent.
+  static Future<String?> Function()? appCheckTokenProvider;
+
+  /// The header name the .NET middleware reads
+  /// (`Shoofha.WebApi.Middleware.AppCheckMiddleware.HeaderName`).
+  static const String appCheckHeader = 'X-Firebase-AppCheck';
+
   static Future<Map<String, String>> _headers({bool auth = true, String? path}) async {
     final headers = <String, String>{
       'Content-Type': 'application/json',
@@ -98,6 +113,29 @@ class ApiClient {
         headers['X-Shoofha-Account-Id'] = activeAccountId!;
       }
     }
+
+    // App Check attestation. Previously the token was fetched by nobody:
+    // `AppCheckService.getToken()` had zero callers, so initializing App Check
+    // protected nothing at all.
+    //
+    // Best-effort by design. Attestation can legitimately fail (Play Integrity
+    // unavailable, offline, emulator), and an attestation problem must not stop a
+    // user from browsing or paying. The server decides what to do with an absent
+    // token; it currently runs in monitor mode and rejects nothing.
+    final appCheckProvider = appCheckTokenProvider;
+    if (appCheckProvider != null) {
+      try {
+        final appCheckToken = await appCheckProvider();
+        if (appCheckToken != null && appCheckToken.isNotEmpty) {
+          headers[appCheckHeader] = appCheckToken;
+        }
+      } catch (_) {
+        // Deliberately swallowed and NOT logged: the failure is expected on
+        // unattestable devices, would be noisy on every request, and the token
+        // must never reach a log line.
+      }
+    }
+
     return headers;
   }
 

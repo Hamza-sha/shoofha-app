@@ -137,6 +137,22 @@ class UploadApi {
       request.headers['Authorization'] = 'Bearer $token';
     }
 
+    // Uploads build their own multipart request rather than going through
+    // ApiClient, so the App Check header has to be attached here too. Uploads are
+    // among the most abusable endpoints, so omitting them would leave the biggest
+    // gap unattested. Best-effort, same as ApiClient.
+    final appCheckProvider = ApiClient.appCheckTokenProvider;
+    if (appCheckProvider != null) {
+      try {
+        final appCheckToken = await appCheckProvider();
+        if (appCheckToken != null && appCheckToken.isNotEmpty) {
+          request.headers[ApiClient.appCheckHeader] = appCheckToken;
+        }
+      } catch (_) {
+        // Expected on unattestable devices; never logged.
+      }
+    }
+
     request.files.add(await http.MultipartFile.fromPath(
       'file',
       file.path,

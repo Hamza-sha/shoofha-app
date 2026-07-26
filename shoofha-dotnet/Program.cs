@@ -74,6 +74,20 @@ builder.Services.AddScoped<IAIService, AIService>();
 builder.Services.AddScoped<IFashionDnaService, FashionDnaService>();
 builder.Services.AddScoped<IOtpSender, DevLogOtpSender>();
 builder.Services.AddScoped<IExternalTokenVerifier, ExternalTokenVerifier>();
+
+// --- Firebase App Check ---
+// Registered unconditionally so the middleware and its metrics exist, but it is
+// INERT by default: AppCheckOptions.Enabled defaults to false and Enforce
+// defaults to false. No released client sends an App Check token yet, so
+// enabling enforcement before a client rollout would lock out every existing
+// install. See docs/remediation/APP_CHECK_ENFORCEMENT_PLAN.md.
+var appCheckOptions = builder.Configuration
+    .GetSection(AppCheckOptions.SectionName)
+    .Get<AppCheckOptions>() ?? new AppCheckOptions();
+builder.Services.AddSingleton(appCheckOptions);
+builder.Services.AddHttpClient("appcheck-jwks");
+builder.Services.AddSingleton<IAppCheckKeyProvider, FirebaseAppCheckKeyProvider>();
+builder.Services.AddScoped<IAppCheckTokenVerifier, FirebaseAppCheckTokenVerifier>();
 builder.Services.AddScoped<AccountProvisioningService>();
 builder.Services.AddScoped<AccountBackfillService>();
 // Multi-account context: request-scoped holder + resolver + role→permission map.
@@ -318,6 +332,16 @@ else
 }
 
 app.UseAuthentication();
+
+// App Check runs AFTER authentication so its log lines can be correlated with a
+// request that already has an identity, and BEFORE authorization so an
+// unattested request is turned away before it reaches resource logic. It is a
+// no-op unless AppCheck:Enabled is true, and rejects nothing unless
+// AppCheck:Enforce is also true.
+//
+// This supplements authentication and ownership checks — it never replaces them.
+app.UseMiddleware<Shoofha.WebApi.Middleware.AppCheckMiddleware>();
+
 app.UseAuthorization();
 app.UseRateLimiter();
 
