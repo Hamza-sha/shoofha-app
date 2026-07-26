@@ -4,7 +4,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shoofha/core/api/api_client.dart';
 import 'package:shoofha/core/api/auth_api.dart';
-import 'package:shoofha/core/services/firebase_auth_service.dart';
 import 'package:shoofha/core/services/google_auth_service.dart';
 import 'package:shoofha/core/services/push_notif_service.dart';
 import 'package:shoofha/core/services/crashlytics_service.dart';
@@ -174,14 +173,11 @@ class AuthNotifier extends ChangeNotifier {
         refreshToken: res['refresh_token'] as String,
       );
 
-      // Mirror to Firebase Auth so the user shows up in the Firebase
-      // console with their real email instead of "Anonymous". Only mirrors
-      // when the identifier looks like an email — phone identifiers are
-      // already handled by the Phone Auth flow.
-      if (email.contains('@')) {
-        // Fire and forget — backend login already succeeded.
-        FirebaseAuthService.mirrorEmailLogin(email: email, password: password);
-      }
+      // NOTE(P1-AUTH-MIRROR): the Firebase password mirror that used to run
+      // here has been removed. It replayed the user's raw password into a
+      // second credential store purely so the Firebase console would show an
+      // email instead of "Anonymous". The backend is the sole authority for
+      // credentials. See lib/core/services/firebase_auth_service.dart.
 
       final role = (res['role'] ?? 'user').toString();
 
@@ -227,18 +223,10 @@ class AuthNotifier extends ChangeNotifier {
         email: email.isNotEmpty ? email : null,
       );
 
-      // Mirror to Firebase Auth — same reason as in signIn(). Without this,
-      // every signed-up user shows as "Anonymous" in the Firebase console
-      // because we only have a backend account, no Firebase account.
-      // Phone-only signups are skipped: the Firebase phone-auth flow on the
-      // OTP screen creates the proper Firebase user itself.
-      if (email.isNotEmpty) {
-        FirebaseAuthService.mirrorEmailSignup(
-          email: email,
-          password: password,
-          displayName: name,
-        );
-      }
+      // NOTE(P1-AUTH-MIRROR): the Firebase password mirror that used to run
+      // here has been removed — see signIn() above. Phone signups continue to
+      // create a real Firebase identity through the OTP screen's federated
+      // Phone Auth flow, which never handles a password.
 
       // Security: hold tokens in memory ONLY until OTP verification.
       // They are persisted by `verifyOtpSuccess()` after the user proves
