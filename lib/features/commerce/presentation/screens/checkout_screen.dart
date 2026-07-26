@@ -360,6 +360,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
   /// Translate raw exception strings to a user-friendly Arabic message so
   /// we never leak `Exception:`, `ApiException(500): ...` or stack frames
   /// into the snackbar. Maps known backend codes to specific guidance.
+  ///
+  /// Returns **translated text**, not a localization key. This previously
+  /// returned bare keys such as `'store_not_verified'`, and the only caller
+  /// passes the result straight to `PremiumSnackBar.show(...)` — so the user
+  /// was shown the raw identifier instead of the Arabic sentence that already
+  /// existed in `AppLocalizations`. Resolving the key here keeps every exit
+  /// path of this function a finished, user-presentable string.
   String _friendlyCheckoutError(Object e) {
     // Containment already carries a finished, user-presentable Arabic
     // sentence — pass it through rather than flattening it into a generic
@@ -368,23 +375,24 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen>
       return e.message;
     }
 
+    final t = AppLocalizations.of(context);
     final s = e.toString();
     if (s.contains('403') || s.contains('غير موثّق') || s.contains('التوثيق')) {
-      return 'store_not_verified';
+      return t.tr('store_not_verified');
     }
     if (s.contains('409')) {
-      return 'products_unavailable';
+      return t.tr('products_unavailable');
     }
     if (s.contains('401')) {
-      return 'session_expired';
+      return t.tr('session_expired');
     }
     if (s.contains('SocketException') || s.contains('TimeoutException')) {
-      return 'connection_failed_retry';
+      return t.tr('connection_failed_retry');
     }
     if (s.contains('Stripe')) {
-      return 'stripe_payment_failed';
+      return t.tr('stripe_payment_failed');
     }
-    return 'unexpected_error_retry';
+    return t.tr('unexpected_error_retry');
   }
 
   void _enqueueUndo({
