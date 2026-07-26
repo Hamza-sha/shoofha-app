@@ -1,14 +1,50 @@
 # HANDOFF — Current State
 
-_Last updated: 2026-07-26. Latest gate: **PHASE 1 — P0 SECURITY CONTAINMENT (awaiting owner review)**. Previous milestones below are unchanged and still current._
+_Last updated: 2026-07-26. Latest gate: **PHASE 1 — P0 SECURITY CONTAINMENT: MERGED**. Previous milestones below are unchanged and still current._
 
-## Milestone PHASE 1 — P0 Security Containment (AWAITING OWNER REVIEW — 2026-07-26)
+## Milestone PHASE 1 — P0 Security Containment (**MERGED** — 2026-07-26)
 
-Branch `fix/p0-security-containment-01`, from baseline `3de2096`.
-**Status: pushed to GitHub; [Draft PR #1](https://github.com/Hamza-sha/shoofha-app/pull/1) is open
-for review. NOT merged. Firebase rules NOT deployed. `main` unchanged.**
-First review returned REQUEST CHANGES — KEEP AS DRAFT; those findings are addressed in the
-`fix(review)` commit on the same branch and the PR remains a draft awaiting a second review.
+**Merged into `main` via [PR #1](https://github.com/Hamza-sha/shoofha-app/pull/1)** after three
+review rounds, using a merge commit (not squash) so the security and review history is preserved.
+
+| | |
+|---|---|
+| Merge commit | `e5e17d53a1597e7678c2247ee3ebea6bd7b4f738` |
+| Approved head before merge | `0f7a825ed6629a7d70d483f094caebdec282284e` |
+| Baseline it started from | `3de2096` |
+| Branch | `fix/p0-security-containment-01` — retained, not deleted |
+
+### ⚠️ Merged ≠ deployed
+
+- **Firebase Rules: NOT deployed.** Phase 1 did not deploy the new rules. **The currently deployed
+  live rules have not been verified** — the Firebase CLI is unauthenticated and Console access was
+  not used. **If** the live rules still match the baseline repository rules, the confirmed exposure
+  remains active. Verifying and backing up the live rulesets is a blocker in the runbook.
+  Deploying requires `firebase deploy --only firestore:rules,storage --project shoofha-d4705`.
+- **Application: NOT deployed.** Releasing the merged build is a separate, explicit step. Note the
+  new chat-unavailable state, disabled Visa row and legacy anonymous-session cleanup all live in
+  that build — a rules-only deployment does not deliver them.
+- **Anonymous provider: NOT disabled** in the Firebase Console.
+- **Phase 2: NOT started.**
+
+Still disabled by design: **Firestore chat**, **electronic payment (Visa/card)**, and
+**direct Firebase uploads**. COD is the only working payment path and is unaffected.
+
+Deployment is currently **BLOCKED** on three owner preconditions:
+
+1. **Firebase CLI is not authenticated** — deployment cannot run at all.
+2. **Live Firestore/Storage rulesets not verified or backed up** — what the live project currently
+   serves is unknown, so what a deploy would replace is unknown.
+3. **Actual default and additional Storage buckets not verified** — `firebase_options.dart`'s web
+   entry names `…appspot.com` while Android/iOS/`google-services.json` name
+   `…firebasestorage.app`. Bucket names do **not** auto-migrate between the old and new conventions,
+   so these are not interchangeable; the drift means either the web config is stale/placeholder or
+   an additional bucket exists, and that cannot be settled without inspecting the live project.
+
+Project ID consistency is **PASS** (`shoofha-d4705` everywhere). All three blockers are documented
+with exact steps in
+[`PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md`](../remediation/PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md).
+
 Full detail: [`docs/remediation/PHASE_1_SECURITY_REPORT.md`](../remediation/PHASE_1_SECURITY_REPORT.md)
 and [`docs/remediation/PHASE_1_BASELINE_FINDINGS.md`](../remediation/PHASE_1_BASELINE_FINDINGS.md).
 
@@ -51,9 +87,18 @@ and [`docs/remediation/PHASE_1_BASELINE_FINDINGS.md`](../remediation/PHASE_1_BAS
   53/36 totals, which include tests added during code review.
 - **Chat is unavailable in-app** as a direct, accepted consequence — it shows an explicit Arabic
   message rather than a spinner.
-- **CRITICAL OWNER ACTIONS:** the new rules are **not deployed**, so the live project is still
-  running the old open rules; the Firebase **Anonymous provider** is likely still enabled in the
-  console; the service-account key still needs rotation.
+- **CRITICAL OWNER ACTIONS (still outstanding after the merge):**
+  1. **Deploy the reviewed rules only after verifying and backing up the currently deployed live
+     rulesets.** If the live rules still match the open baseline rules, the confirmed exposure
+     remains active. Blocked on Firebase CLI authentication, live-ruleset verification, and a
+     Storage bucket check; see the runbook.
+  2. **Disable the Anonymous provider** in the Firebase Console — do this *after* shipping the app
+     build containing `clearLegacyAnonymousSession()`. The two do different jobs: the app build
+     clears persisted anonymous auth state on older clients at startup, while disabling the provider
+     prevents **new** anonymous sign-in operations. Disabling it does **not** by itself sign out
+     existing sessions or revoke their tokens; token revocation and anonymous-user deletion would be
+     separate owner-controlled operations and are out of scope.
+  3. **Rotate the Firebase service-account key** (pre-existing item).
 
 ## Milestone UX2A — Design System & Core Navigation Redesign (PASS — 2026-07-21)
 

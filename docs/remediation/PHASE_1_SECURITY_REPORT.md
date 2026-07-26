@@ -1,8 +1,23 @@
 # Phase 1 — P0 Security Containment & Release Safety
 
 **Baseline commit:** `3de2096076492a9919ddfa3e04dd8c373fe4f884` (verified before any edit; working tree clean)
-**Branch:** `fix/p0-security-containment-01` — pushed; [Draft PR #1](https://github.com/Hamza-sha/shoofha-app/pull/1) open for review. **Not merged. Rules not deployed. `main` unchanged.**
-**Review status:** first review returned REQUEST CHANGES — KEEP AS DRAFT. Those findings are addressed in the `fix(review)` commit; see §11.
+**Status: MERGED into `main`** via [PR #1](https://github.com/Hamza-sha/shoofha-app/pull/1) on 2026-07-26, after three review rounds, using a merge commit so the security and review history is preserved.
+
+| | |
+|---|---|
+| **Approved head before merge** | `0f7a825ed6629a7d70d483f094caebdec282284e` |
+| **Merge commit** | `e5e17d53a1597e7678c2247ee3ebea6bd7b4f738` |
+| **Branch** | `fix/p0-security-containment-01` — retained, not deleted |
+
+> **Merged is not deployed.** **Firebase rules deployment remains PENDING** — Phase 1 did not deploy
+> the new rules. **The currently deployed live rules have not been verified**, because the Firebase
+> CLI is unauthenticated and Console access was not used. **If** the live rules still match the
+> baseline repository rules, the confirmed exposure described below remains active. Deploying
+> requires `firebase deploy --only firestore:rules,storage --project shoofha-d4705`.
+> **Application deployment also remains PENDING.** Steps and blockers:
+> [`PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md`](PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md).
+
+**Review status:** Round 1 REQUEST CHANGES → Round 2 SECURITY CODE PASS (doc fixes) → Round 3 APPROVED FOR MERGE. Round 1 findings are addressed in the `fix(review)` commit; see §11.
 **Date:** 2026-07-26
 **Companion document:** [`PHASE_1_BASELINE_FINDINGS.md`](PHASE_1_BASELINE_FINDINGS.md) — pre-fix evidence table
 
@@ -11,9 +26,11 @@
 All four reported P0 findings were **confirmed against the code**, and two were broader than the
 audit described. The combination was severe: the app performed an **anonymous Firebase sign-in on
 every launch** specifically so that **wide-open Firestore and Storage rules** would pass. "Signed in"
-therefore meant "anyone who installed the APK", which reduced *every* private conversation, message,
-notification and user profile in the project to public read/write, and let any install overwrite any
-merchant's storefront images.
+therefore meant "anyone who installed the APK". Concretely: `chats`, `conversations`, their
+`messages` subcollections and `notifications` were readable **and writable** by any authenticated
+session; `users/**` profile documents were **bulk-readable** by any authenticated session, though
+profile *writes* were already correctly self-scoped to a matching Firebase UID; and any install
+could overwrite any merchant's storefront images.
 
 Phase 1 closes that exposure. It does **not** build the payment cycle, API parity, chat, live
 shopping or AI — those remain for later phases, as instructed.
@@ -187,7 +204,7 @@ storage) that is not available here.
 | Docker compose build/up | Not attempted — outside Phase 1 scope and requires Docker Desktop running plus a populated `.env`. | `docker compose --env-file .env config && docker compose up -d` |
 | `dotnet test` full green | Requires PostgreSQL on `127.0.0.1:5432`. | Start Postgres (or `docker compose up -d postgres`), then `cd shoofha-dotnet.Tests && dotnet test` |
 | Device / emulator run (V2058) | No device attached in this environment; UI containment states not visually confirmed. | `flutter run -d V2058 --dart-define=API_BASE=http://192.168.1.137:8080/api/v1` |
-| Deploying the new rules | Deployment is an owner action and affects the live project. | `firebase deploy --only firestore:rules,storage` (run `firebase-tests` first) |
+| Deploying the new rules | Deployment is an owner action and affects the live Firebase project. | `firebase deploy --only firestore:rules,storage --project shoofha-d4705` — but first clear the three blockers in [`PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md`](PHASE_1_FIREBASE_DEPLOY_RUNBOOK.md) |
 
 **Note on the .NET SDK:** the project targets **.NET 8**, but only a **.NET 10 preview SDK**
 (`10.0.200-preview`) is installed here. The build succeeded and emitted `NETSDK1057` (preview
@@ -224,11 +241,19 @@ warning) and correctly produced `bin/Debug/net8.0/`. The owner should re-run `do
 1. **Chat is unavailable in-app.** The largest functional cost of Phase 1. Users see an explicit
    Arabic message. Resolving this needs decision **D1**.
 2. **The Anonymous provider is probably still enabled in the Firebase console.** Code no longer uses
-   it, but until the owner disables it, an attacker could still mint an anonymous session manually.
-   Harmless against the new rules, but it should be turned off. **Owner action.**
-3. **The new rules are not deployed.** The repository is fixed; the live Firebase project is still
-   running the old open rules until `firebase deploy` is run. **Until then the production exposure
-   is unchanged.** This is the highest-priority owner action.
+   it, but until the owner disables it, an anonymous session can still be minted manually. Against
+   the reviewed rules such a session no longer reaches the contained P0 paths (chats,
+   conversations, notifications, chat attachments, direct Storage writes), though it can still read
+   its own Firebase-UID-scoped `users` document, and public storefront assets remain publicly
+   readable — so the residual capability is small but not zero. Disabling the provider prevents
+   **new** anonymous sign-ins; it does not by itself sign out existing sessions or revoke tokens.
+   **Owner action** — sequence it after shipping the app build with `clearLegacyAnonymousSession()`;
+   see the runbook §G.
+3. **The new rules are not deployed.** The repository is fixed, but **what the live Firebase
+   project is currently serving has not been verified** — the CLI is unauthenticated and the Console
+   was not checked. If the live rules still match the open baseline repository rules, the confirmed
+   exposure remains active. Verifying and backing up the live rulesets, then deploying, is the
+   highest-priority owner action.
 4. **Firebase service-account keys still require rotation** (pre-existing, `SECURITY_BLOCKERS.md` #2).
 5. **Password mirroring into Firebase Auth persists** — a second credential store holding user
    passwords. Deferred (touches login UX); recommended for Phase 2.
@@ -248,7 +273,7 @@ warning) and correctly produced `bin/Debug/net8.0/`. The owner should re-run `do
 
 | # | Decision | Blocking |
 |---|---|---|
-| **1** | **Deploy the new rules** to the live project. Until this runs, production is still exposed. | Everything |
+| **1** | **Verify and back up the currently deployed live rulesets, then deploy the reviewed rules.** The live rules have not been inspected; **if** they still match the open baseline, the confirmed exposure remains active. | Everything |
 | **2** | **Permanent chat owner** — .NET custom tokens (keep Firestore) vs. .NET REST/SignalR (retire it). | Re-enabling chat |
 | **3** | **Disable the Anonymous provider** in the Firebase console. | Defence in depth |
 | **4** | **Stripe:** supply a real publishable key and confirm Stripe supports **JOD** — the server currently hardcodes `usd` while prices are JOD. | Phase 3 payments |
@@ -315,8 +340,9 @@ git diff main...fix/p0-security-containment-01
 
 Plus the review-response commit (see §11).
 
-**Pushed to GitHub. [Draft PR #1](https://github.com/Hamza-sha/shoofha-app/pull/1) open.
-No merge performed. No rules deployed. `main` unchanged.**
+**Merged into `main` via [PR #1](https://github.com/Hamza-sha/shoofha-app/pull/1) — merge commit
+`e5e17d53a1597e7678c2247ee3ebea6bd7b4f738`. Rules deployment and application deployment both remain
+PENDING; chat, electronic payment and direct Firebase uploads remain disabled; Phase 2 not started.**
 
 ---
 
