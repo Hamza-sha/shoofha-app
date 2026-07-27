@@ -86,12 +86,12 @@ section and the table above disagree, **this section is authoritative**.
 
 | ID | What the table claimed | What was actually true | State now |
 | --- | --- | --- | --- |
-| **F-1** | Upload endpoint fixed | The `review_video` purpose required neither business nor store ownership and was tied to **no order at all** — any consumer account could upload unlimited 50 MB videos against stores it had never bought from | **FIXED** — bound to a delivered, caller-owned order, verified in PostgreSQL |
-| **F-1** | — | The endpoint buffered the whole body into a `MemoryStream`, had no upload-specific rate limit and no concurrency limit | **FIXED** — streamed; dedicated rate + concurrency limits |
+| **F-1** | Upload endpoint fixed | The `review_video` purpose required neither business nor store ownership and was tied to **no order at all** — any consumer account could upload unlimited 50 MB videos against stores it had never bought from | **PARTLY FIXED then FIXED.** The upload check was bound to a delivered, caller-owned order — but a second review found nothing connected it to `Review.VideoUrl`, which still accepted any string, so the check could simply be bypassed. Now closed on both sides: uploads are recorded in `UploadReferences` and the review create **and update** paths accept only a URL that resolves there |
+| **F-1** | — | The endpoint buffered the whole body into a `MemoryStream`, had no upload-specific rate limit and no concurrency limit | **FIXED** — streamed; dedicated rate + concurrency limits. **CORRECTION:** those limits were described as "per account" but partitioned on the **display name**; now `ClaimTypes.NameIdentifier`. DELETE also gained its own policy |
 | **F-4** | App Check "FIXED" | Exemption matching used raw `StartsWith`, so `/api/v1/auth` also exempted `/api/v1/authx`; an unknown `kid` never forced a JWKS refresh; cache state was read unsynchronised | **FIXED** — see §3b for what "fixed" does and does not mean here |
-| **F-5** | Idempotency "fixed" | The Stripe key was `order_intent_{orderId}`, derived from a row created **in the same request**, so a client retry produced a different key — it could not deduplicate the double-submit it existed for | **FIXED** — `Idempotency-Key` bound to account + payload hash, persisted |
-| **F-5** | Webhook "fixed" | Deduplication was **Redis-only**, making a cache the source of truth for whether money had been applied | **FIXED** — PostgreSQL claim under a unique key |
-| **F-5** | — | `charge.refunded` marked **every** refund full and `IsPaid=false`, including partial refunds | **FIXED** — partial vs full distinguished; refunded minor units persisted |
+| **F-5** | Idempotency "fixed" | The Stripe key was `order_intent_{orderId}`, derived from a row created **in the same request**, so a client retry produced a different key — it could not deduplicate the double-submit it existed for | **"FIXED" WAS ITSELF PREMATURE, NOW FIXED.** The replacement hashed the body in an MVC action filter — after model binding had drained it — so on a real request it hashed an **empty body**, and it ran the action before creating the record, so two simultaneous requests both executed. Now middleware before `MapControllers`, with an `in_progress` claim inserted under the unique index before the action runs |
+| **F-5** | Webhook "fixed" | Deduplication was **Redis-only**, making a cache the source of truth for whether money had been applied | **"FIXED" WAS ITSELF PREMATURE, NOW FIXED.** The claim row is written *before* processing, and its mere existence was read as "processed" — so a delivery that crashed mid-event left a tombstone that made every Stripe retry look like a duplicate, losing the event permanently and silently. Now completed / actively-claimed / stale are three distinct states under a bounded lease, with atomic reacquisition |
+| **F-5** | — | `charge.refunded` marked **every** refund full and `IsPaid=false`, including partial refunds | **FIXED, then corrected again.** The first fix set `IsPaid = true` on a partial, which overshoots — a partial refund is not evidence an order was ever paid, so a COD or never-settled order would be promoted. `IsPaid` is now left exactly as it was |
 | **F-5** | — | Stock decremented at order creation was **never restored** on failure, cancellation or refund | **FIXED for full refund / failure / cancellation**; partial-refund restock is an **open owner policy** (gate) |
 | **F-8** | Push "FIXED" | The fake success *log* was removed, but the method still returned `Task`, so **every** failure path returned normally and no caller could tell "sent" from "not sent" | **PARTLY FIXED** — typed `PushResult`; **still unimplemented, still no caller** |
 
@@ -141,7 +141,9 @@ IDs must come from the Firebase Console. The app currently ships Android-first
 * `npm audit fix --force` would install **`vitest@4` (breaking major)** and is
   explicitly forbidden. **Not run.**
 * **Decision: accept and report.** CI uploads the audit as an artifact and never
-  fails on it. Rules tests stay green at 53/53.
+  fails on it. Rules tests stay green at 53/53 — re-executed against live
+  emulators on 2026-07-27 (26 Firestore + 27 Storage). The rules files are
+  unchanged by this pass; the number is a re-run, not a carried-forward claim.
 
 Upgrading `vitest` to v4 is a discretionary future task, and it must be verified
 against the emulator suite because it is a breaking change.

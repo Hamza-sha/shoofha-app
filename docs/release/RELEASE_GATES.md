@@ -26,9 +26,9 @@ automatically. It **never deploys**.
 | Flutter static analysis | `flutter analyze --fatal-warnings` | **PASS** — 13 issues, all `info`, 0 warnings, 0 errors |
 | Flutter tests | `flutter test` | **PASS** — 75/75 |
 | Flutter security suite | `flutter test test/security/` | **PASS** — 42/42 |
-| Firebase rules | `npm ci && npm test` (emulator) | **PASS** — 53/53 |
+| Firebase rules | `npm ci && npm test` (emulator) | **PASS** — 53/53, executed against live emulators on 2026-07-27 (26 Firestore + 27 Storage). Rules files themselves are unchanged by this pass |
 | .NET build | `dotnet build` (net8.0) | **PASS** — 0 errors |
-| .NET tests | `dotnet test` | **PASS** — 372/373; the one failure is infrastructure, see §5 |
+| .NET tests | `dotnet test` | **PASS** — 458/459 (2026-07-27); the one failure is infrastructure, see §5 |
 | No tracked credential files | CI | **PASS** |
 | No credential in git history | CI | **PASS** |
 | No secret literals in source | CI | **PASS** |
@@ -56,12 +56,16 @@ repository, not merely authored.
 | B4 | Anonymous provider disabled **after** a client rollout | **BLOCKED** | `ANONYMOUS_PROVIDER_DISABLE_RUNBOOK.md` |
 | B5 | Push notifications actually work, or the feature is removed from the UI | **BLOCKED** | .NET FCM: **fake success logging removed; real push delivery remains unimplemented and unconnected.** The interface now returns a typed `PushResult` so a future caller cannot assume delivery, but there is no credential provider and **no caller** |
 | B6 | Money columns are `decimal`, not `double` | **BLOCKED** | Needs an EF migration against a real database. `Order.RefundedMinorUnits` (added 2026-07-27) is exact integer minor units and does **not** add to this debt |
-| B7 | Upload rate limiting restored | **PASS** | Dedicated `upload` fixed-window policy (20/min per account) **plus** a concurrency limiter (3 in flight per account) chained into the global limiter. The Python route had only a request rate; the concurrency bound is new |
+| B7 | Upload rate limiting restored | **PASS** | Dedicated `upload` fixed-window policy (20/min), a concurrency limiter (3 in flight) chained into the global limiter, and a separate `upload-delete` policy (30/min). **CORRECTED 2026-07-27:** this row said "per account". It was not — the partition key was `User.Identity.Name`, i.e. the user's **display name**, so two users with the same name shared a bucket and a missing claim collapsed everyone into one. It is now per authenticated user identity (`ClaimTypes.NameIdentifier`), falling back to IP and then to the connection id, never to a shared constant. Not *per account*: the limiter runs before MVC, where the only account identifier available is an unvalidated client header |
 | B8 | Group B manual QA signed off | **PENDING** | `CANDIDATE_APP_GROUP_B_CHECKLIST.md` |
 | B9 | SignalR/PostgreSQL test passes in an environment with a database | **PENDING** | See §5 |
 | B10 | **Migration `AddPaymentIntegrityAndRefundTracking` applied** | **PENDING — DEPLOYMENT** | Generated locally on 2026-07-27 and **never applied to any database**. Additive only: 2 tables, 2 `Orders` columns with defaults, 1 index. Must run before the code that reads them |
 | B11 | **EXIF/GPS stripping on public images** | **BLOCKED** | Uploaded images are stored **byte-for-byte**, so a photo's embedded GPS coordinates and device identifiers are published with it. Server-side re-encode is not implemented. **Upload must not be described as production-ready while this is open** |
 | B12 | **Partial-refund restock policy** | **BLOCKED — OWNER** | A partial refund does not say which line items came back. Inferring that from an amount would corrupt inventory, so stock is deliberately **not** restored on partial refunds. Needs an owner policy decision |
+| B13 | **Migrations `ReshapeIdempotencyRecordForClaims` and `AddWebhookClaimToken` applied** | **PENDING — DEPLOYMENT** | Generated locally on 2026-07-27 and **never applied to any database**. The idempotency one is additive plus two columns relaxed to nullable, and backfills existing rows as completed. The webhook one adds a claim token and randomises it per row; it deliberately does **not** backfill `CompletedAt`, because a null there is precisely the lost-event case being fixed |
+| B14 | **Migration `AddUploadReferences` applied** | **PENDING — DEPLOYMENT** | Adds one table. Until it runs, review video URLs cannot be validated — and because validation is fail-closed, **every** `video_url` would be refused. Must run before the code that reads it |
+| B15 | **Relational behaviour confirmed on PostgreSQL** | **PENDING** | The idempotency claim race, the webhook claim race, the concurrency-token reacquisition and the transaction rollback are all proven against **SQLite** in the test suite, because no PostgreSQL instance and no container runtime exist in this environment (Docker is not running). The constructs are ordinary SQL, but "proven on SQLite" is not "proven on the deployment target" |
+| B16 | **Replacing a review video after the review exists** | **OPEN — PRODUCT** | The upload endpoint refuses `review_video` once a review already exists for that store+product. Now that the review paths accept only recorded uploads, a buyer cannot upload a **new** video for a review they already wrote — only re-attach one uploaded beforehand. Loosening the upload gate would reopen the storage-abuse vector it closed, so this needs a product decision rather than a quiet relaxation |
 
 ---
 
@@ -94,9 +98,9 @@ now exists:
 
 | Item | Previous claim | Correction |
 | --- | --- | --- |
-| Idempotency | "idempotency key" — **PASS** | The key was `order_intent_{orderId}`, derived from a row created in the same request, so a client retry produced a **different** key. It deduplicated our own internal retries, not the client double-submit. **Now** request-level: `Idempotency-Key` bound to account + payload hash, persisted, checked before any state is created. |
-| Webhook dedup | "webhook dedup" — **PASS** | Backed by **Redis only**, making a cache the source of truth for whether money had been applied. An eviction, flush, restart or unshared instance turned "already processed" into "never seen". **Now** claimed in PostgreSQL under a unique key on the Stripe event id, inside the request transaction; Redis is an optional cache. **Requires migration B10.** |
-| Refund handling | not listed | `charge.refunded` marked **every** refund as full with `IsPaid=false`, including partials. **Now** partial and full are distinguished and the refunded minor units persisted. |
+| Idempotency | "idempotency key" — **PASS**, then "request-level, persisted" — **also premature** | Two corrections. (1) The original key was `order_intent_{orderId}`, derived from a row created in the same request, so a client retry produced a **different** key — it deduplicated our own internal retries, not the client double-submit. (2) The replacement was declared fixed while it still failed in the real pipeline: the hash was computed in an MVC **action filter**, which runs after model binding has drained the body, so `EnableBuffering()` captured nothing and every request hashed an **empty body** — two different orders under one key replayed each other's response. It also ran the action **before** creating the record, so two simultaneous requests both executed. **Now** middleware placed before `MapControllers`, hashing the real body; and an `in_progress` claim inserted under the unique index **before** the action runs. Proven by real-HTTP TestServer tests and relational concurrency tests. |
+| Webhook dedup | "webhook dedup" — **PASS**, then "PostgreSQL claim" — **also premature** | Two corrections. (1) It was backed by **Redis only**, making a cache the source of truth for whether money had been applied. (2) The PostgreSQL replacement treated the mere **existence** of a claim row as "processed", but the row is written *before* processing — so a process that died mid-event left a tombstone that made every Stripe retry look like a duplicate, and the event was lost permanently and silently. **Now** completed / actively-claimed / stale are three distinct states, bounded by a lease on `ClaimedAt`, with atomic reacquisition under a concurrency token. **Requires migrations B10, B13, B14.** |
+| Refund handling | not listed | `charge.refunded` marked **every** refund as full with `IsPaid=false`, including partials. The first fix then set `IsPaid = true` for partials — which overshoots: a partial refund is not evidence an order was ever paid, so a COD or never-settled order would be promoted. **Now** partial and full are distinguished, refunded minor units are persisted, and `IsPaid` is left exactly as it was on a partial. |
 | Inventory | not listed | Stock decremented at order creation was **never restored**. **Now** restored on payment failure, cancellation and full refund, idempotently. Partial refund is gate B12. |
 
 Genuinely satisfied: correct currency and minor units, server-side amounts,
@@ -118,10 +122,12 @@ Npgsql.NpgsqlException : Failed to connect to 127.0.0.1:5432
 **Classification: missing infrastructure. NOT a code regression.**
 
 It fails while `WebApplicationFactory` is still starting the host, because
-`UseHangfireDashboard` (`Program.cs:324`) forces Hangfire's PostgreSQL storage
-(`Program.cs:114`) to open a real connection. The test never reaches a SignalR
+`UseHangfireDashboard` (`Program.cs:377`) forces Hangfire's PostgreSQL storage
+(`Program.cs:138`) to open a real connection. The test never reaches a SignalR
 assertion. Reproducible on any machine without PostgreSQL; identical at baseline
-and after every change on this branch.
+and after every change on this branch — re-confirmed 2026-07-27 with the same
+`Npgsql … Connect` stack, so it remains classified as infrastructure rather than
+regression.
 
 CI excludes it by filter rather than reporting a red build, and B9 tracks running
 it where a database exists.

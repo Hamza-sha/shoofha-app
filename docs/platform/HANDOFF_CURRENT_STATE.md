@@ -138,7 +138,9 @@ and [`docs/remediation/PHASE_1_BASELINE_FINDINGS.md`](../remediation/PHASE_1_BAS
 - **Tests (current):** `firebase-tests/` — **53/53** emulator rules tests (26 Firestore + 27
   Storage). `test/security/` — **36/36** Dart tests. `flutter test` **65/65**.
   `flutter analyze` unchanged at 20 pre-existing issues. `dotnet build` succeeds;
-  `dotnet test` 137/138 (the one failure is a pre-existing SignalR test needing Postgres).
+  `dotnet test` **458/459** as of 2026-07-27 (the one failure is the pre-existing
+  SignalR test needing PostgreSQL). The earlier "137/138" was accurate when written
+  and is superseded, not corrected — the suite has grown.
 - **Red-to-Green evidence (historical, original Phase 1 suite before the review additions):**
   the original 50-test rules suite had **28 failures** against the baseline `3de2096` rules, and
   the 3-test anonymous-auth guard had **3 failures** against the baseline Flutter code. Those

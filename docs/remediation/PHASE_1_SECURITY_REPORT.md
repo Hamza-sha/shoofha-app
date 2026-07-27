@@ -249,7 +249,7 @@ warning) and correctly produced `bin/Debug/net8.0/`. The owner should re-run `do
 | 10 | Incomplete electronic payment clearly disabled | **PASS** | Visa row disabled with Arabic reason |
 | 11 | No fake success in modified paths | **PASS** | Typed exceptions replace bare `false`; fake order id removed |
 | 12 | `flutter analyze` adds no new errors | **PASS** | 20 before, 20 after, none in changed files |
-| 13 | Relevant tests pass | **PASS** | Current: Flutter 65/65; rules 53/53; .NET 137/138 (1 pre-existing infra) |
+| 13 | Relevant tests pass | **PASS** | As recorded for Phase 1: Flutter 65/65; rules 53/53; .NET 137/138 (1 pre-existing infra). **Superseded on this branch** — see `RELEASE_GATES.md` §2 for the current run (Flutter 75/75, security 42/42, rules 53/53, .NET 458/459) |
 | 14 | No new secrets in git | **PASS** | Scan of changed files returns only doc text and prefix-validators |
 | 15 | Phase 1 report complete | **PASS** | This document + baseline findings |
 | 16 | Small, comprehensible commits | **PASS** | Small, comprehensible commits grouped by concern |

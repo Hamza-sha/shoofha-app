@@ -146,30 +146,42 @@ Replace free-string `Status` with a validated transition table.
 
 ## 5. Tests
 
-### Added 2026-07-27 — 59 further payment tests
+### Added 2026-07-27 — payment-integrity tests
 
-* `StripeWebhookTests` (19) — drives the **real controller** over a body signed
-  with a genuine Stripe HMAC signature, computed locally. Covers zero / partial /
-  full refunds, a refund reaching the charged amount without the `Refunded` flag,
-  repeated partial, partial-then-full, full-then-repeated, a late smaller event
-  after a full refund, wrong currency, unknown order, PostgreSQL-backed dedup
-  surviving a completely empty cache, no-signature, wrong-secret forgery, and
-  missing/placeholder signing secret. No Stripe key was used or needed —
-  signature verification is symmetric HMAC.
-* `IdempotencyTests` (13) — replay, key reuse with a different payload, per-account
-  and per-endpoint scoping, survival across request scopes, failures not being
-  recorded, the body being hashed rather than stored, overlong keys refused rather
-  than truncated, and an explicit assertion that the key is the client's and not
-  derived from the created order id.
-* `StockCompensationTests` (8) — restoration, the idempotency marker, repeat and
-  multi-cause restores, unknown order, empty order, a missing product, cancellation.
+**COUNT CORRECTED.** The previous version of this section was headed "59 further
+payment tests" and then listed 19 + 13 + 8 = **40**. Neither figure was derived
+from a run; 59 was carried forward from an earlier draft. The counts below come
+from `dotnet test --list-tests` on 2026-07-27.
 
-Two production defects were found **by writing these tests**, not by reading the
-code: a webhook body with no `Stripe-Signature` header made
+| Suite | Tests | Covers |
+| --- | --- | --- |
+| `StripeWebhookTests` | 19 | The **real controller**, over bodies signed with a genuine Stripe HMAC signature computed locally. Zero / partial / full refunds, a refund reaching the charged amount without the `Refunded` flag, repeated partial, partial-then-full, full-then-repeated, a late smaller event after a full refund, wrong currency, unknown order, dedup surviving an empty cache, no-signature, wrong-secret forgery, missing/placeholder signing secret |
+| `StripeWebhookClaimRecoveryTests` | 18 | Claim lifecycle over a **relational** database: completed duplicate, concurrent duplicate, crash after claim before processing, stale-claim recovery, two simultaneous recoverers, process restart, handler exception then Stripe retry, partial-refund retry, payment-success retry, the primary-key race, transaction rollback of order state **and** restock together, and partial refunds on unpaid / COD / already-fully-refunded orders |
+| `IdempotencyTests` | 23 | Real HTTP through real routing, authentication and model binding: same key + same body, same key + different body, different query, different account, malformed JSON, empty body, abandoned mid-flight, and a client that disconnects after the work completed |
+| `IdempotencyConcurrencyTests` | 9 | Simultaneous identical requests, a loser that waits then replays, a loser that times out, different payload refused without waiting, expired-claim reacquisition, a zombie holder that cannot overwrite, and the unique constraint enforced by the database |
+| `IdempotencyWiringTests` | 7 | That the mechanism is connected to the endpoint it protects, plus the oversized-response path |
+| `StockCompensationTests` | 8 | Restoration, the idempotency marker, repeat and multi-cause restores, unknown order, empty order, a missing product, cancellation |
+| `PaymentIntegrityRetentionTests` | 12 | Response bodies expiring before records, records surviving the drop, in-progress claims and incomplete webhook claims never expired by age, dry run, idempotence, batching |
+| **Total** | **96** | |
+
+No Stripe key was used or needed — signature verification is symmetric HMAC, so
+a locally computed signature is indistinguishable from a real one to the verifier.
+
+**Where these run.** `StripeWebhookClaimRecoveryTests`,
+`IdempotencyTests`, `IdempotencyConcurrencyTests` and `IdempotencyWiringTests`
+use **SQLite**, a real relational engine that enforces unique indexes and runs
+real transactions. PostgreSQL is the deployment target and is **not** what runs
+here: no PostgreSQL instance and no container runtime are available in this
+environment. See release gate B15.
+
+Four production defects were found **by writing these tests**, not by reading
+the code: a webhook body with no `Stripe-Signature` header made
 `EventUtility.ConstructEvent` throw `NullReferenceException` (uncaught → an
-unhandled 500 from an unauthenticated caller), and `Console.WriteLine` in the
-payment failure paths bypassed Serilog entirely, so those messages never reached
-the log sink and were invisible in production.
+unhandled 500 from an unauthenticated caller); `Console.WriteLine` in the
+payment failure paths bypassed Serilog entirely; the idempotency hash was
+computed after model binding had drained the body, so it hashed an empty body on
+every real request; and a webhook claim row left behind by a crashed delivery
+suppressed every subsequent Stripe retry forever.
 
 ### Passing already — 30 pure unit tests
 

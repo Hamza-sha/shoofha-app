@@ -28,15 +28,15 @@ declared disposition that can be checked against the commits that follow.
 | --- | --- | --- | --- |
 | M1.1 | `review_video` requires neither business nor store ownership and is not tied to a delivered order | **FIX NOW** | `UploadController` — new `RequiresDeliveredOrder` purpose rule + `EnsureDeliveredOrderAsync` |
 | M1.2 | Client-supplied `account_id` / `store_id` / `product_id` / `order_id` trusted | **FIX NOW** | every identifier re-resolved from PostgreSQL against `_ctx.AccountId`; the account segment of the object key stays server-generated |
-| M1.3 | No dedicated upload rate-limit policy | **FIX NOW** | named `upload` fixed-window policy, partitioned per account |
+| M1.3 | No dedicated upload rate-limit policy | **FIX NOW** | named `upload` fixed-window policy. **CORRECTION 2026-07-27:** "partitioned per account" was wrong — it partitioned on the user's **display name**. Now partitioned on `ClaimTypes.NameIdentifier` |
 | M1.4 | No upload concurrency limit | **FIX NOW** | chained concurrency limiter on upload paths in `Program.cs` |
 | M1.5 | Whole 50 MB video buffered into `MemoryStream` | **FIX NOW** | seekable `IFormFile` stream passed straight through; non-seekable input spools to a bounded `DeleteOnClose` temp file, never to memory |
 | M1.6 | `CancellationToken` not threaded through DB/storage | **FIX NOW** | all ownership queries and storage calls take the request token |
-| M1.7 | Review-video authorization tests missing | **FIX NOW** | `ReviewVideoAuthorizationTests` |
+| M1.7 | Review-video authorization tests missing | **FIX NOW** | `ReviewVideoAuthorizationTests`. **INCOMPLETE — see the second review:** those tests covered the UPLOAD endpoint only. Nothing checked what could be stored in `Review.VideoUrl`, which was the field the authorization was protecting. Closed by `ReviewVideoBindingTests` |
 | M2.1 | `charge.refunded` marks every order fully refunded and `IsPaid=false`, including partial refunds | **FIX NOW** | `HandleRefundedAsync` reads `Amount` / `AmountRefunded` / `Refunded`; partial → `partially_refunded`, `IsPaid` stays true |
 | M2.2 | Refunded amount not persisted | **FIX NOW** | `Order.RefundedMinorUnits` (+ EF migration, **not** applied to any live database) |
 | M2.3 | Repeated / out-of-order refund events | **FIX NOW** | monotonic `RefundedMinorUnits`; a full refund is never downgraded back to partial |
-| M2.4 | Refund tests missing | **FIX NOW** | `RefundHandlingTests` |
+| M2.4 | Refund tests missing | **FIX NOW** | **CORRECTION 2026-07-27:** no class named `RefundHandlingTests` was ever created. Refund coverage lives in `StripeWebhookTests` (19 tests) and `StripeWebhookClaimRecoveryTests` (18) |
 
 **Money-type note.** `Order.Total` remains `double` in this pass. Converting the
 whole money surface to `decimal` is a separate, larger migration already recorded
@@ -50,9 +50,9 @@ no new floating-point money. This is called out rather than silently narrowed.
 
 | # | Finding | Disposition | Note |
 | --- | --- | --- | --- |
-| P1 | Webhook dedup is Redis-only (not source of truth) | **FIX NOW** | `ProcessedWebhookEvents` table, unique index on the Stripe event id, claimed inside a DB transaction; Redis demoted to an optional fast-path cache |
-| P2 | No `StripeWebhookController` tests | **FIX NOW** | `StripeWebhookDedupTests` |
-| P3 | HTTP idempotency derived from a newly created Order ID | **FIX NOW** | `Idempotency-Key` header accepted, bound to account + payload hash, persisted in `IdempotencyRecords`; same key + same payload replays the stored result, same key + different payload → 409 |
+| P1 | Webhook dedup is Redis-only (not source of truth) | **FIX NOW** | `ProcessedWebhookEvents` table, unique index on the Stripe event id; Redis demoted to an optional fast-path cache. **THIS DISPOSITION WAS PREMATURE — see the second review.** The mere existence of a claim row was treated as "processed", but the row is written *before* processing, so a crashed delivery left a tombstone that suppressed every Stripe retry forever. Corrected in the follow-up pass |
+| P2 | No `StripeWebhookController` tests | **FIX NOW** | **CORRECTION 2026-07-27:** no class named `StripeWebhookDedupTests` was ever created. The real classes are `StripeWebhookTests` and `StripeWebhookClaimRecoveryTests` |
+| P3 | HTTP idempotency derived from a newly created Order ID | **FIX NOW** | `Idempotency-Key` header accepted, bound to account + payload hash, persisted in `IdempotencyRecords`. **THIS DISPOSITION WAS PREMATURE — see the second review.** The hash ran in an MVC action filter, i.e. after model binding had drained the body, so on a real request it hashed an **empty body**; and the action executed **before** the record was created, so two simultaneous requests both ran. Both are corrected in the follow-up pass |
 | P4 | Inventory not restored on payment failure / cancellation / refund | **FIX NOW (mechanism) + DEFER (policy)** | `StockCompensation` service, transactional and idempotent via `Order.StockRestoredAt`. Applied on payment failure and on **full** refund. **Partial-refund restock is a business policy the owner has not set — it stays a release gate.** |
 | P5 | Card payments | **UNCHANGED — remain disabled** | `electronicPaymentsEnabled = false` |
 | P6 | End-to-end Stripe verification | **BLOCKED — OWNER** | needs owner test-mode keys; cannot be self-supplied |
@@ -124,3 +124,19 @@ All of these are **FIX NOW**:
 * Does not implement server-side EXIF stripping.
 * Does not connect push notifications to a real provider or a caller.
 * Does not claim APPROVED.
+
+---
+
+## 7. Follow-up — second independent review
+
+A second adversarial review re-examined this pass and found that three of the
+dispositions above were recorded as done while the defect they named was still
+reachable (P1, P3, and the review-video half of M1.7). Those, and the
+release-blocking items it raised, are tracked in
+`PHASE_2_SECOND_REVIEW_REMEDIATION.md`.
+
+The pattern is worth naming: in each case the *mechanism* was built correctly
+and was not *connected* to the path that mattered — a hash computed after the
+body was gone, a claim row that recorded intent and was read as completion, an
+upload check that guarded a door beside an open wall. Tests written against the
+mechanism in isolation passed in every case.
