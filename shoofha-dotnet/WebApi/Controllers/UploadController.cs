@@ -266,9 +266,17 @@ namespace Shoofha.WebApi.Controllers
             if (ownership != null) return ownership;
 
             // Buyer-side purposes are scoped to a specific delivered order that the
-            // caller actually placed. Checked BEFORE a single byte is read.
-            var orderScope = await EnsureDeliveredOrderAsync(spec, scope, cancellationToken);
-            if (orderScope != null) return orderScope;
+            // caller actually placed.
+            //
+            // ON ORDERING: this runs before the body is READ BY THIS METHOD, but the
+            // multipart body has already been parsed by MVC's form reader in order
+            // to materialise the IFormFile parameter — small parts into memory,
+            // large ones spooled to a temp file. So it is not true that nothing has
+            // been buffered by this point; what is true is that no byte is inspected,
+            // stored or forwarded to the storage backend before authorization. The
+            // transfer itself is bounded by RequestSizeLimit, not by this check.
+            var verifiedScope = await EnsureDeliveredOrderAsync(spec, scope, cancellationToken);
+            if (verifiedScope.Failure != null) return verifiedScope.Failure;
 
             var privateBlocked = EnsurePrivateStorageAvailable(spec);
             if (privateBlocked != null) return privateBlocked;
@@ -362,6 +370,22 @@ namespace Shoofha.WebApi.Controllers
                     return Error(502, "UPLOAD_FAILED", "فشل رفع الملف");
                 }
 
+                // Written AFTER the object exists, so the table never claims an
+                // upload that storage refused. This is what makes the authorization
+                // above reachable from anywhere else: a later request that supplies
+                // this URL can be checked against what was actually authorized,
+                // instead of being trusted because it looks like one of ours.
+                var recorded = await RecordReferenceAsync(
+                    objectKey, url, spec, media.ContentType, size, verifiedScope, cancellationToken);
+
+                if (!recorded)
+                {
+                    // The object is stored but unrecorded, so nothing may attach it.
+                    // Returning a URL that no later request can use would look like
+                    // success and fail confusingly at the next step.
+                    return Error(502, "UPLOAD_NOT_RECORDED", "تعذر تسجيل الملف المرفوع");
+                }
+
                 return Ok(new UploadResponseDto
                 {
                     Url = url,
@@ -441,14 +465,14 @@ namespace Shoofha.WebApi.Controllers
         /// identical is the point — an upload that could never be attached to a
         /// review should not be accepted in the first place.
         /// </summary>
-        private async Task<IActionResult?> EnsureDeliveredOrderAsync(
+        private async Task<VerifiedScope> EnsureDeliveredOrderAsync(
             PurposeSpec spec, UploadScope scope, CancellationToken cancellationToken)
         {
-            if (!spec.RequiresDeliveredOrder) return null;
+            if (!spec.RequiresDeliveredOrder) return VerifiedScope.None;
 
             if (string.IsNullOrWhiteSpace(scope.OrderId))
-                return Error(400, "UPLOAD_ORDER_REQUIRED",
-                    "يجب تحديد الطلب المرتبط بالتقييم");
+                return VerifiedScope.Refused(Error(400, "UPLOAD_ORDER_REQUIRED",
+                    "يجب تحديد الطلب المرتبط بالتقييم"));
 
             var order = await _db.Orders
                 .AsNoTracking()
@@ -460,20 +484,23 @@ namespace Shoofha.WebApi.Controllers
             // terms of information value: a caller learns nothing about whether an
             // order id exists that they do not own.
             if (order == null)
-                return Error(404, "ORDER_NOT_FOUND", "الطلب المحدد غير موجود");
+                return VerifiedScope.Refused(
+                    Error(404, "ORDER_NOT_FOUND", "الطلب المحدد غير موجود"));
 
             if (!string.Equals(order.BuyerAccountId, _ctx.AccountId, StringComparison.Ordinal))
-                return Error(403, "ACCOUNT_ACCESS_DENIED", "لا يمكنك تقييم طلب لا يخص حسابك");
+                return VerifiedScope.Refused(
+                    Error(403, "ACCOUNT_ACCESS_DENIED", "لا يمكنك تقييم طلب لا يخص حسابك"));
 
             if (!string.Equals(order.Status, "delivered", StringComparison.OrdinalIgnoreCase))
-                return Error(400, "ORDER_NOT_DELIVERED", "لا يمكن تقييم الطلب قبل التوصيل الفعلي");
+                return VerifiedScope.Refused(
+                    Error(400, "ORDER_NOT_DELIVERED", "لا يمكن تقييم الطلب قبل التوصيل الفعلي"));
 
             // If the caller asserted a store, it must be THIS order's store.
             if (!string.IsNullOrWhiteSpace(scope.StoreId) &&
                 !string.Equals(scope.StoreId, order.StoreId, StringComparison.Ordinal))
             {
-                return Error(403, "REVIEW_SCOPE_MISMATCH",
-                    "لا يمكن إرفاق فيديو لمتجر خارج هذا الطلب");
+                return VerifiedScope.Refused(Error(403, "REVIEW_SCOPE_MISMATCH",
+                    "لا يمكن إرفاق فيديو لمتجر خارج هذا الطلب"));
             }
 
             // If the caller asserted a product, it must be a line item ON this order.
@@ -485,8 +512,8 @@ namespace Shoofha.WebApi.Controllers
                         cancellationToken);
 
                 if (!inOrder)
-                    return Error(403, "REVIEW_SCOPE_MISMATCH",
-                        "لا يمكن إرفاق فيديو لمنتج خارج هذا الطلب");
+                    return VerifiedScope.Refused(Error(403, "REVIEW_SCOPE_MISMATCH",
+                        "لا يمكن إرفاق فيديو لمنتج خارج هذا الطلب"));
             }
 
             // Already reviewed → the video could never be attached, so accepting it
@@ -501,9 +528,82 @@ namespace Shoofha.WebApi.Controllers
                     cancellationToken);
 
             if (alreadyReviewed)
-                return Error(409, "REVIEW_DUPLICATE", "لقد قمت بتقييم هذا المنتج بالفعل");
+                return VerifiedScope.Refused(
+                    Error(409, "REVIEW_DUPLICATE", "لقد قمت بتقييم هذا المنتج بالفعل"));
 
-            return null;
+            // The SERVER's conclusion about what this upload is for. Note StoreId
+            // comes from the ORDER, not from what the caller asserted — the assertion
+            // was only ever used as something to check against.
+            return VerifiedScope.Allowed(order.Id, order.StoreId, scope.ProductId);
+        }
+
+        /// <summary>
+        /// What the server concluded an upload was authorized to be.
+        ///
+        /// It exists because that conclusion has to OUTLIVE the request. The
+        /// authorization used to be computed, acted on, and thrown away, which is why
+        /// a later request could present a URL and be believed: nothing had been
+        /// written down. These values are what
+        /// <see cref="Shoofha.Domain.Entities.UploadReference"/> stores.
+        /// </summary>
+        private readonly record struct VerifiedScope(
+            IActionResult? Failure, string? OrderId, string? StoreId, string? ProductId)
+        {
+            public static VerifiedScope None => default;
+
+            public static VerifiedScope Refused(IActionResult failure) =>
+                new(failure, null, null, null);
+
+            public static VerifiedScope Allowed(string orderId, string? storeId, string? productId) =>
+                new(null, orderId, storeId, productId);
+        }
+
+        /// <summary>
+        /// Writes down what was authorized, so a later request that presents this URL
+        /// can be checked rather than trusted.
+        ///
+        /// Returns false rather than throwing: the object is already in storage at
+        /// this point, and the honest outcome of "stored but unrecorded" is a failure
+        /// the caller can retry, not a URL that will be rejected the moment they try
+        /// to use it.
+        /// </summary>
+        private async Task<bool> RecordReferenceAsync(
+            string objectKey,
+            string url,
+            PurposeSpec spec,
+            string contentType,
+            long size,
+            VerifiedScope scope,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                _db.UploadReferences.Add(new Domain.Entities.UploadReference
+                {
+                    ObjectKey = objectKey,
+                    Url = url,
+                    AccountId = _ctx.AccountId,
+                    Purpose = spec.Key,
+                    ContentType = contentType,
+                    SizeBytes = size,
+                    OrderId = scope.OrderId,
+                    StoreId = scope.StoreId,
+                    ProductId = scope.ProductId
+                });
+
+                await _db.SaveChangesAsync(cancellationToken);
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Could not record the upload reference for purpose {Purpose}.", spec.Key);
+                return false;
+            }
         }
 
         /// <summary>

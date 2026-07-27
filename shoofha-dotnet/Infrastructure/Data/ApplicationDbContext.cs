@@ -51,6 +51,10 @@ namespace Shoofha.Infrastructure.Data
         /// <summary>Persisted results for `Idempotency-Key` requests.</summary>
         public DbSet<IdempotencyRecord> IdempotencyRecords { get; set; } = null!;
 
+        /// <summary>Objects this deployment stored, and what each was authorized to
+        /// be. A client-supplied media URL is only accepted if it resolves here.</summary>
+        public DbSet<UploadReference> UploadReferences { get; set; } = null!;
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -107,6 +111,24 @@ namespace Shoofha.Infrastructure.Data
                 // Retention and stale-claim sweeps both scan on these.
                 entity.HasIndex(e => e.ClaimedAt);
                 entity.HasIndex(e => new { e.Status, e.ClaimedAt });
+            });
+
+            modelBuilder.Entity<UploadReference>(entity =>
+            {
+                entity.HasKey(u => u.ObjectKey);
+                entity.Property(u => u.ObjectKey).HasMaxLength(512);
+                entity.Property(u => u.Url).HasMaxLength(1024);
+                entity.Property(u => u.AccountId).HasMaxLength(64);
+                entity.Property(u => u.Purpose).HasMaxLength(64);
+                entity.Property(u => u.ContentType).HasMaxLength(128);
+
+                // The review path is handed a URL and has to resolve it back to the
+                // authorization that produced it. Without this index that lookup is
+                // a sequential scan on every review write.
+                entity.HasIndex(u => u.Url);
+
+                entity.HasIndex(u => new { u.AccountId, u.Purpose });
+                entity.HasIndex(u => u.CreatedAt);
             });
 
             modelBuilder.Entity<Order>(entity =>
