@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -7,8 +9,10 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Stripe;
 using Shoofha.Application.Interfaces;
+using Shoofha.Domain.Entities;
 using Shoofha.Domain.Payments;
 using Shoofha.Infrastructure.Data;
+using Shoofha.Infrastructure.Services;
 
 namespace Shoofha.WebApi.Controllers
 {
@@ -19,17 +23,20 @@ namespace Shoofha.WebApi.Controllers
         private readonly ApplicationDbContext _db;
         private readonly IConfiguration _config;
         private readonly IRedisCacheService _cache;
+        private readonly IStockCompensationService _stock;
         private readonly ILogger<StripeWebhookController> _logger;
 
         public StripeWebhookController(
             ApplicationDbContext db,
             IConfiguration config,
             IRedisCacheService cache,
+            IStockCompensationService stock,
             ILogger<StripeWebhookController> logger)
         {
             _db = db;
             _config = config;
             _cache = cache;
+            _stock = stock;
             _logger = logger;
         }
 
@@ -52,26 +59,43 @@ namespace Shoofha.WebApi.Controllers
                 return StatusCode(503);
             }
 
+            // An absent header must be rejected HERE. EventUtility.ConstructEvent
+            // does not raise StripeException for a missing Stripe-Signature — it
+            // dereferences null and throws NullReferenceException, which the catch
+            // below did not cover. An unauthenticated caller posting a body with no
+            // signature header therefore produced an unhandled 500 and an error-level
+            // stack trace instead of a clean 400: a free way to generate noise in the
+            // logs, and a misleading signal during an incident.
+            if (string.IsNullOrWhiteSpace(signatureHeader))
+            {
+                _logger.LogWarning("[STRIPE] Webhook rejected: no signature header.");
+                return BadRequest();
+            }
+
             Event stripeEvent;
             try
             {
                 stripeEvent = EventUtility.ConstructEvent(
                     json, signatureHeader, webhookSecret, throwOnApiVersionMismatch: false);
             }
-            catch (StripeException e)
+            catch (Exception e) when (e is StripeException or FormatException or ArgumentException or NullReferenceException)
             {
-                // Signature failure. Log the fact, not the payload — a rejected body
-                // is attacker-controlled and may be large or hostile.
-                _logger.LogWarning("[STRIPE] Webhook signature verification failed: {Message}", e.Message);
+                // Signature or parse failure. Log the fact, not the payload — a
+                // rejected body is attacker-controlled and may be large or hostile.
+                // The catch is broad by intent: every malformed-input outcome must
+                // be a 400, never a 500, so a hostile body cannot be distinguished
+                // from a well-formed one by the status it provokes.
+                _logger.LogWarning("[STRIPE] Webhook signature verification failed: {Reason}", e.GetType().Name);
                 return BadRequest();
             }
 
             // ── Replay / duplicate delivery ───────────────────────────────
             // Stripe retries deliveries and can deliver the same event more than
-            // once. Every handler below is written to be idempotent anyway, but
-            // short-circuiting on the event id also keeps the logs honest and
-            // avoids repeat work.
-            if (await AlreadyProcessedAsync(stripeEvent.Id))
+            // once, concurrently, and across instances. The claim below is made in
+            // PostgreSQL under a unique key, so exactly one caller can win it —
+            // that is a storage guarantee, not an application-timing assumption.
+            var claimed = await TryClaimEventAsync(stripeEvent, HttpContext.RequestAborted);
+            if (!claimed)
             {
                 _logger.LogInformation(
                     "[STRIPE] Duplicate delivery of event {EventId} ignored.", stripeEvent.Id);
@@ -103,13 +127,17 @@ namespace Shoofha.WebApi.Controllers
                         break;
                 }
 
-                await MarkProcessedAsync(stripeEvent.Id);
+                await MarkCompletedAsync(stripeEvent.Id);
                 return Ok();
             }
             catch (Exception ex)
             {
-                // Deliberately NOT marked processed, so Stripe's retry can succeed
-                // once the transient cause clears. Internal detail stays in the log.
+                // The claim row is released so Stripe's retry can succeed once the
+                // transient cause clears. Leaving a claimed-but-incomplete row in
+                // place would permanently swallow the event: every retry would look
+                // like a duplicate and the effect would never be applied.
+                await ReleaseClaimAsync(stripeEvent.Id);
+
                 _logger.LogError(ex,
                     "[STRIPE] Processing failed for event {EventId} ({Type}).",
                     stripeEvent.Id, stripeEvent.Type);
@@ -179,15 +207,52 @@ namespace Shoofha.WebApi.Controllers
                 return;
             }
 
-            if (order.Status == "payment_failed") return; // idempotent
+            var isCancellation = stripeEvent.Type == Events.PaymentIntentCanceled;
+            var targetStatus = isCancellation ? "cancelled" : "payment_failed";
 
-            order.Status = "payment_failed";
+            if (order.Status == targetStatus)
+            {
+                // Idempotent, but still ensure compensation ran — an earlier attempt
+                // may have set the status and then failed before restoring stock.
+                await _stock.RestoreAsync(order.Id, targetStatus);
+                return;
+            }
+
+            order.Status = targetStatus;
             order.UpdatedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync();
 
-            _logger.LogInformation("[STRIPE] Order {OrderId} marked payment_failed.", order.Id);
+            // The order will not be fulfilled, so the stock it reserved at creation
+            // goes back to the catalogue. Without this the decrement made by
+            // OrdersController.CreateOrder was permanent, and the catalogue slowly
+            // under-reported availability until items looked sold out while sitting
+            // on the shelf.
+            await _stock.RestoreAsync(order.Id, targetStatus);
+
+            _logger.LogInformation("[STRIPE] Order {OrderId} marked {Status}.", order.Id, targetStatus);
         }
 
+        /// <summary>
+        /// Applies a refund, distinguishing PARTIAL from FULL.
+        ///
+        /// WHAT WAS WRONG: this handler set `Status = "refunded"` and
+        /// `IsPaid = false` for every `charge.refunded` event, without ever reading
+        /// how much was refunded. Stripe emits `charge.refunded` for a PARTIAL
+        /// refund too. A 5 JOD goodwill refund on a 100 JOD order therefore marked
+        /// the entire order refunded and unpaid, while 95 JOD remained genuinely
+        /// captured at the processor. Every downstream consumer — merchant payouts,
+        /// order history, reconciliation — then disagreed with the money.
+        ///
+        /// The three fields Stripe provides are read explicitly:
+        ///   * `Amount`          — what was charged, in minor units.
+        ///   * `AmountRefunded`  — CUMULATIVE refunded so far, in minor units.
+        ///   * `Refunded`        — Stripe's own "is this fully refunded" flag.
+        ///
+        /// `AmountRefunded` being cumulative is what makes repeated and out-of-order
+        /// delivery tractable: the stored value is raised to the highest figure
+        /// seen and never lowered, so a late-arriving smaller event cannot undo a
+        /// larger refund already recorded.
+        /// </summary>
         private async Task HandleRefundedAsync(Event stripeEvent)
         {
             if (stripeEvent.Data.Object is not Charge charge) return;
@@ -197,16 +262,83 @@ namespace Shoofha.WebApi.Controllers
 
             var order = await _db.Orders
                 .FirstOrDefaultAsync(o => o.StripePaymentIntentId == intentId);
-            if (order == null) return;
+            if (order == null)
+            {
+                _logger.LogWarning(
+                    "[STRIPE] Refund event for intent with no matching order; ignored.");
+                return;
+            }
 
-            if (order.Status == "refunded") return; // idempotent
+            // Currency sanity: a refund reported in a currency the order was not
+            // placed in means the charge has been mapped to the wrong order. Refuse
+            // rather than apply an amount whose units we cannot trust.
+            if (!string.IsNullOrEmpty(charge.Currency) &&
+                !string.Equals(charge.Currency, order.Currency, StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.LogError(
+                    "[STRIPE] Refund currency does not match order {OrderId}; not applied.",
+                    order.Id);
+                return;
+            }
 
-            order.Status = "refunded";
-            order.IsPaid = false;
+            var refunded = charge.AmountRefunded;
+
+            if (refunded <= 0)
+            {
+                // A refund event carrying no refunded amount changes nothing.
+                _logger.LogInformation(
+                    "[STRIPE] Refund event for order {OrderId} with zero amount; no change.",
+                    order.Id);
+                return;
+            }
+
+            // Monotonic. Out-of-order delivery must never reduce what we recorded.
+            if (refunded <= order.RefundedMinorUnits && order.Status is "refunded" or "partially_refunded")
+            {
+                _logger.LogInformation(
+                    "[STRIPE] Refund event for order {OrderId} is not newer than recorded state; ignored.",
+                    order.Id);
+                return;
+            }
+
+            order.RefundedMinorUnits = Math.Max(order.RefundedMinorUnits, refunded);
+
+            // Full when Stripe says so, or when the cumulative refund has reached
+            // the charged amount. Both are checked: `Refunded` is authoritative,
+            // and the amount comparison catches the case where the flag has not yet
+            // caught up on an event we received early.
+            var isFull = charge.Refunded || (charge.Amount > 0 && refunded >= charge.Amount);
+
+            if (isFull)
+            {
+                order.Status = "refunded";
+                // Nothing remains captured.
+                order.IsPaid = false;
+
+                // A fully refunded order will not be fulfilled, so its reserved
+                // stock goes back. Idempotent — see StockCompensationService.
+                await _stock.RestoreAsync(order.Id, "full_refund");
+            }
+            else
+            {
+                order.Status = "partially_refunded";
+
+                // Part of the payment is STILL CAPTURED, so the order remains paid.
+                // This is the correction: the previous code cleared IsPaid here.
+                order.IsPaid = true;
+
+                // Stock is deliberately NOT restored on a partial refund: the event
+                // does not say which line items came back, and inferring that from
+                // an amount would corrupt inventory. Owner policy decision — see
+                // docs/release/RELEASE_GATES.md.
+            }
+
             order.UpdatedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync();
 
-            _logger.LogInformation("[STRIPE] Order {OrderId} marked refunded.", order.Id);
+            _logger.LogInformation(
+                "[STRIPE] Order {OrderId} refund applied: status {Status}.",
+                order.Id, order.Status);
         }
 
         // ─────────────────────────────────────────────────────────────
@@ -273,16 +405,112 @@ namespace Shoofha.WebApi.Controllers
             return true;
         }
 
-        private async Task<bool> AlreadyProcessedAsync(string eventId)
+        // ─────────────────────────────────────────────────────────────
+        //  Deduplication
+        // ─────────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// Claims an event for processing. Returns false if it was already claimed.
+        ///
+        /// WHY THIS MOVED OUT OF REDIS: deduplication used to be a Redis GET/SET,
+        /// which made a CACHE the source of truth for whether money had already
+        /// been applied to an order. Redis here is configured as a cache — it can
+        /// be evicted under memory pressure, flushed, or restarted empty, and the
+        /// compose file does not guarantee a shared instance across replicas. Every
+        /// one of those turns "already processed" into "never seen", and Stripe
+        /// retries aggressively. A re-delivered `charge.refunded` would refund the
+        /// order twice.
+        ///
+        /// The INSERT below is the guarantee: the event id is the primary key, so
+        /// two concurrent deliveries both attempt it and the database admits
+        /// exactly one. The loser gets a unique-violation and is a duplicate by
+        /// definition. That holds across instances and across restarts, which is
+        /// what a cache could never promise.
+        ///
+        /// Redis is kept ONLY as a fast negative path: a hit avoids a round trip, a
+        /// miss costs one indexed lookup. It can no longer cause a double-apply,
+        /// because it is never the thing that decides.
+        /// </summary>
+        private async Task<bool> TryClaimEventAsync(Event stripeEvent, CancellationToken cancellationToken)
         {
-            var seen = await _cache.GetAsync<string>(EventKey(eventId));
-            return !string.IsNullOrEmpty(seen);
+            // Optional cache fast path. Only ever used to say "definitely seen" —
+            // never to say "definitely new".
+            var cached = await _cache.GetAsync<string>(EventKey(stripeEvent.Id));
+            if (!string.IsNullOrEmpty(cached)) return false;
+
+            // Durable pre-check. This is the ordinary path for a redelivery, and it
+            // keeps the common case off exception-driven control flow. It is NOT
+            // the guarantee — two callers can both pass this check — which is why
+            // the insert below still has to be able to lose.
+            var existing = await _db.ProcessedWebhookEvents
+                .AsNoTracking()
+                .AnyAsync(e => e.Id == stripeEvent.Id, cancellationToken);
+
+            if (existing) return false;
+
+            try
+            {
+                _db.ProcessedWebhookEvents.Add(new ProcessedWebhookEvent
+                {
+                    Id = stripeEvent.Id,
+                    EventType = stripeEvent.Type ?? "unknown",
+                    ClaimedAt = DateTime.UtcNow
+                });
+
+                await _db.SaveChangesAsync(cancellationToken);
+                return true;
+            }
+            catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException)
+            {
+                // Lost the race: another delivery (or another instance) claimed this
+                // event between the check and the insert. The database rejected the
+                // duplicate key — that rejection, not our timing, is the guarantee.
+                //
+                // Detach so the failed insert does not poison the change tracker for
+                // the rest of the request.
+                foreach (var entry in _db.ChangeTracker.Entries<ProcessedWebhookEvent>().ToList())
+                    entry.State = EntityState.Detached;
+
+                return false;
+            }
         }
 
-        private Task MarkProcessedAsync(string eventId) =>
-            // 30 days comfortably exceeds Stripe's retry window, after which a
-            // redelivery of the same event is not a realistic concern.
-            _cache.SetAsync(EventKey(eventId), "1", TimeSpan.FromDays(30));
+        private async Task MarkCompletedAsync(string eventId)
+        {
+            var row = await _db.ProcessedWebhookEvents.FirstOrDefaultAsync(e => e.Id == eventId);
+            if (row != null)
+            {
+                row.CompletedAt = DateTime.UtcNow;
+                await _db.SaveChangesAsync();
+            }
+
+            // Cache AFTER the durable record, never instead of it. 30 days
+            // comfortably exceeds Stripe's retry window.
+            await _cache.SetAsync(EventKey(eventId), "1", TimeSpan.FromDays(30));
+        }
+
+        /// <summary>Drops the claim after a failed handler so a Stripe retry is not
+        /// mistaken for a duplicate and silently discarded.</summary>
+        private async Task ReleaseClaimAsync(string eventId)
+        {
+            try
+            {
+                var row = await _db.ProcessedWebhookEvents.FirstOrDefaultAsync(e => e.Id == eventId);
+                if (row != null && row.CompletedAt == null)
+                {
+                    _db.ProcessedWebhookEvents.Remove(row);
+                    await _db.SaveChangesAsync();
+                }
+            }
+            catch (Exception ex)
+            {
+                // Best effort. If this fails the event is stuck as claimed, which
+                // is visible in the table — recorded rather than hidden.
+                _logger.LogError(ex,
+                    "[STRIPE] Could not release claim for event {EventId}; it may need manual clearing.",
+                    eventId);
+            }
+        }
 
         private static string EventKey(string eventId) => $"stripe:event:{eventId}";
     }

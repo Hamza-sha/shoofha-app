@@ -67,6 +67,7 @@ builder.Services.AddScoped<IRedisCacheService, RedisCacheService>();
 builder.Services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
 builder.Services.AddScoped<IStorageService, CloudflareR2StorageService>();
 builder.Services.AddScoped<INotificationService, FirebaseNotificationService>();
+builder.Services.AddScoped<IStockCompensationService, StockCompensationService>();
 builder.Services.AddScoped<IPresenceService, PresenceService>();
 builder.Services.AddScoped<IAnalyticsService, AnalyticsService>();
 builder.Services.AddScoped<IRecommendationService, RecommendationService>();

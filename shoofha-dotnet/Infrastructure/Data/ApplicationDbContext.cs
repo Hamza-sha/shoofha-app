@@ -44,9 +44,51 @@ namespace Shoofha.Infrastructure.Data
         public DbSet<ExperimentAssignment> ExperimentAssignments { get; set; } = null!;
         public DbSet<FeedRequestLog> FeedRequestLogs { get; set; } = null!;
 
+        /// <summary>Stripe events this deployment has claimed. The unique primary
+        /// key IS the deduplication guarantee — see ProcessedWebhookEvent.</summary>
+        public DbSet<ProcessedWebhookEvent> ProcessedWebhookEvents { get; set; } = null!;
+
+        /// <summary>Persisted results for `Idempotency-Key` requests.</summary>
+        public DbSet<IdempotencyRecord> IdempotencyRecords { get; set; } = null!;
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+
+            // ── Payment integrity ─────────────────────────────────────────
+
+            modelBuilder.Entity<ProcessedWebhookEvent>(entity =>
+            {
+                // The Stripe event id is the key. A duplicate delivery cannot
+                // insert a second row, whatever the application does or how many
+                // instances race — that is the property Redis could not provide.
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Id).HasMaxLength(255);
+                entity.Property(e => e.EventType).HasMaxLength(100);
+                entity.HasIndex(e => e.ClaimedAt);
+            });
+
+            modelBuilder.Entity<IdempotencyRecord>(entity =>
+            {
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.AccountId).HasMaxLength(64);
+                entity.Property(e => e.Key).HasMaxLength(255);
+                entity.Property(e => e.Endpoint).HasMaxLength(200);
+                entity.Property(e => e.RequestHash).HasMaxLength(64);
+
+                // Scoped per account: two accounts may use the same key string
+                // without colliding, and one account cannot reach another's stored
+                // response by guessing a key.
+                entity.HasIndex(e => new { e.AccountId, e.Key, e.Endpoint }).IsUnique();
+                entity.HasIndex(e => e.CreatedAt);
+            });
+
+            modelBuilder.Entity<Order>(entity =>
+            {
+                // Refund reconciliation is by intent id; without an index every
+                // refund webhook is a sequential scan of the orders table.
+                entity.HasIndex(o => o.StripePaymentIntentId);
+            });
 
             // User Configurations
             modelBuilder.Entity<User>(entity =>
