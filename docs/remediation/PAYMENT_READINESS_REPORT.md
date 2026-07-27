@@ -1,9 +1,22 @@
 # Payment readiness report
 
-* **Date:** 2026-07-26
+* **Date:** 2026-07-26, **corrected 2026-07-27** after independent adversarial review
 * **Overall status:** **BLOCKED — electronic payments must stay disabled**
-* **Gate:** `FeatureGates.electronicPaymentsEnabled = false` (unchanged)
+* **Gate:** `FeatureGates.electronicPaymentsEnabled = false` (unchanged) — a
+  **Flutter** compile-time constant in `lib/core/config/feature_gates.dart:70`.
+  There is no `FeatureGates` type in the .NET service; the server-side containment
+  is that `Stripe:SecretKey` is unset, which makes `OrdersController` roll the
+  order back and return 503.
 * **COD:** **working and preserved**
+
+> ### Correction notice
+>
+> Rows 7 (idempotency) and 12 (webhook reconciliation) were marked **PASS** in the
+> original version of this report. Both were wrong, and an independent review
+> caught them. Row 21 (refunds) understated a defect that was actively corrupting
+> order state. The corrected rows are marked **CORRECTED 2026-07-27** below, with
+> what was actually true at the time. Nothing in this report should be read as a
+> claim that card payments are closer to ready than the gate list says.
 
 ---
 
@@ -29,12 +42,12 @@ without owner input, and one needs a database migration.
 | 4 | Integer minor units used correctly | **PASS** | `PaymentCurrency.ToMinorUnits`. **JOD is a 3-decimal currency** (1 JOD = 1000 fils); the old `* 100` undercharged by 10× |
 | 5 | Server-side amount calculation only | **PASS** | unit price from DB (`:199`), delivery fee from config (`:164`), total computed server-side (`:220`) |
 | 6 | Never trust client price/total | **PASS** | `OrderCreateDto` carries no price fields |
-| 7 | Idempotency keys | **PASS** | `IdempotencyKey = order_intent_{orderId}` |
+| 7 | Idempotency keys | **PARTIAL — CORRECTED 2026-07-27** | Was marked PASS on the strength of `IdempotencyKey = order_intent_{orderId}`. **That was not idempotency.** The key is derived from a row created earlier in the SAME request, so the case idempotency exists for — the client retries because it never saw a response — creates a second Order with a second id and therefore a second, different key, and Stripe creates a second PaymentIntent. It deduplicated our own internal retries against one order and did nothing about the client-visible double-submit. **Now:** an optional `Idempotency-Key` header is accepted on `POST /orders`, bound to the authenticated account and a SHA-256 of the payload, persisted in `IdempotencyRecords`, and checked before any state is created. Same key + same payload replays the original response; same key + different payload → 409. **Requires migration B10; unverified against real Stripe traffic (gate P4).** |
 | 8 | Payment/order state machine | **PARTIAL** | Transitions handled in the webhook (`processing` / `payment_failed` / `refunded`, with out-of-order guards) but there is no explicit state-machine type; `Status` is a free string |
 | 9 | Webhook signature verification | **PASS** | `EventUtility.ConstructEvent`; 503 when the secret is missing or contains `placeholder` |
 | 10 | No placeholder webhook secret | **PASS** | rejected explicitly |
 | 11 | No placeholder secret key | **PASS** | `OrdersController` rolls the order back and returns 503 |
-| 12 | Reconciliation of duplicate/delayed/out-of-order webhooks | **PASS** | dedup by event id; **amount + currency verified before marking paid**; late success cannot resurrect a cancelled/refunded order; late failure cannot un-pay a settled one |
+| 12 | Reconciliation of duplicate/delayed/out-of-order webhooks | **PARTIAL — CORRECTED 2026-07-27** | Was marked PASS. Deduplication was backed by **Redis alone**, which made a CACHE the source of truth for whether money had already been applied to an order. Redis is configured here as a cache: it can be evicted under memory pressure, flushed, restarted empty, and the compose file does not guarantee a shared instance across replicas. Each of those turns "already processed" into "never seen", and Stripe retries aggressively — a re-delivered `charge.refunded` would refund twice. **Now:** the event is claimed in PostgreSQL (`ProcessedWebhookEvents`, primary key = Stripe event id) so two concurrent deliveries race on a unique constraint and the database admits exactly one; Redis is only a fast negative path. A failed handler releases the claim so a Stripe retry is not swallowed. The amount/currency verification and out-of-order guards were, and remain, correct. **Requires migration B10; unverified against real Stripe signatures (gate P6).** |
 | 13 | Consistent `payment_method` vocabulary | **PASS** | `PaymentMethods` normalises `stripe`/`cod`/`card`/`cash_on_delivery`; unknown → 400 |
 | 14 | Transaction rollback rules | **PASS** | order creation is inside a transaction; the card branch rolls back on missing secret or unconvertible amount |
 | 15 | No abandoned fake order | **PASS** | rollback prevents an unpaid order that looks like a card order |
@@ -43,8 +56,9 @@ without owner input, and one needs a database migration.
 | 18 | Error localization | **PASS** | Arabic messages; `_friendlyCheckoutError` now resolves keys (was leaking raw identifiers) |
 | 19 | Timeout and retry behaviour | **PARTIAL** | `ApiClient` has timeout + retry; Stripe SDK calls have no explicit timeout override |
 | 20 | Observability without leaking payment data | **PASS** | logs carry order ids and amounts only; no card or customer data; internal exception text never returned |
-| 21 | Refund and cancellation design | **PARTIAL** | `charge.refunded` handled inbound; **no outbound refund/cancel endpoint exists** |
+| 21 | Refund and cancellation design | **PARTIAL — CORRECTED 2026-07-27** | The inbound handler was **wrong**, not merely thin: it set `Status="refunded"` and `IsPaid=false` for every `charge.refunded` event without reading how much was refunded. Stripe emits that event for PARTIAL refunds too, so a 5 JOD refund on a 100 JOD order recorded the whole order as unpaid and fully refunded while 95 JOD was still genuinely captured. **Now:** `Amount` / `AmountRefunded` / `Refunded` are read explicitly; partial → `partially_refunded` with `IsPaid` **true** (part remains captured); full → `refunded`, `IsPaid` false. `Order.RefundedMinorUnits` persists the cumulative figure as exact integer minor units and is monotonic, so repeated and out-of-order deliveries cannot downgrade a full refund. A refund reported in a different currency from the order is refused. **Still: no outbound refund/cancel endpoint exists** (gate P9). |
 | 22 | COD unchanged | **PASS** | `PaymentMethods.IsCard("cod")` is false; existing checkout tests pass |
+| 24 | **Inventory restoration** — NEW, added 2026-07-27 | **PARTIAL — RELEASE GATE** | `OrdersController.CreateOrder` decrements `Product.Stock` and nothing ever put it back, so a failed payment, cancellation or refund left stock permanently subtracted and the catalogue under-reported availability. **Now:** `StockCompensationService` restores it on payment failure, cancellation and **full** refund, idempotently via `Order.StockRestoredAt` (restoring twice would invent inventory and oversell — worse than not restoring). **Partial-refund restock is NOT implemented:** the event does not say which line items came back, and inferring that from an amount would corrupt inventory. Owner policy decision — gates **B12 / P12**. End-to-end verification is gate **P11**. |
 
 ### Additional blocker found during audit
 
@@ -132,7 +146,32 @@ Replace free-string `Status` with a validated transition table.
 
 ## 5. Tests
 
-### Passing now — 30 new pure unit tests
+### Added 2026-07-27 — 59 further payment tests
+
+* `StripeWebhookTests` (19) — drives the **real controller** over a body signed
+  with a genuine Stripe HMAC signature, computed locally. Covers zero / partial /
+  full refunds, a refund reaching the charged amount without the `Refunded` flag,
+  repeated partial, partial-then-full, full-then-repeated, a late smaller event
+  after a full refund, wrong currency, unknown order, PostgreSQL-backed dedup
+  surviving a completely empty cache, no-signature, wrong-secret forgery, and
+  missing/placeholder signing secret. No Stripe key was used or needed —
+  signature verification is symmetric HMAC.
+* `IdempotencyTests` (13) — replay, key reuse with a different payload, per-account
+  and per-endpoint scoping, survival across request scopes, failures not being
+  recorded, the body being hashed rather than stored, overlong keys refused rather
+  than truncated, and an explicit assertion that the key is the client's and not
+  derived from the created order id.
+* `StockCompensationTests` (8) — restoration, the idempotency marker, repeat and
+  multi-cause restores, unknown order, empty order, a missing product, cancellation.
+
+Two production defects were found **by writing these tests**, not by reading the
+code: a webhook body with no `Stripe-Signature` header made
+`EventUtility.ConstructEvent` throw `NullReferenceException` (uncaught → an
+unhandled 500 from an unauthenticated caller), and `Console.WriteLine` in the
+payment failure paths bypassed Serilog entirely, so those messages never reached
+the log sink and were invisible in production.
+
+### Passing already — 30 pure unit tests
 
 `shoofha-dotnet.Tests/PaymentReadinessTests.cs`: JOD three-decimal handling,
 two- and zero-decimal currencies, case-insensitivity, unknown/empty currency,
@@ -173,6 +212,10 @@ electronicPaymentsEnabled = false   ← current, correct
 - [ ] Flutter payment tests pass
 - [ ] Money columns migrated to `decimal`
 - [ ] Refund/cancellation path implemented
+- [ ] **Migration `AddPaymentIntegrityAndRefundTracking` applied** — dedup,
+      idempotency and refund tracking do not exist until it runs
+- [ ] **Partial-refund restock policy decided by the owner**
+- [ ] **Inventory restoration verified against a real payment lifecycle**
 - [ ] Owner explicitly approves enabling the gate
 
 **No key of any kind was requested, printed, or stored while producing this

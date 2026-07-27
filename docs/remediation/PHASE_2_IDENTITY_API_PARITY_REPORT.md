@@ -70,13 +70,45 @@ regression** — it never reaches a SignalR assertion.
 | F-5 | Payment: missing route, `usd` hardcoded, 3 vocabularies, no idempotency, thin webhook | **PARTLY FIXED** — currency/vocabulary/idempotency/webhook fixed; route contract and 9 other gates open |
 | F-6 | Checkout showed raw localization keys | **FIXED** + 4 tests |
 | F-7 | Confirmed-good behaviours (no anon sign-in, cleanup scoped, gates closed, server-authoritative pricing/ids) | **VERIFIED, unchanged** |
-| **F-8** | **NEW: .NET FCM sender was a mock reporting success** | **FIXED** — now fails honestly; still unimplemented |
+| **F-8** | **NEW: .NET FCM sender was a mock reporting success** | **PARTLY FIXED** — fake success logging removed; **real push delivery remains unimplemented and unconnected**. See the correction below. |
 | **F-9** | **NEW: money stored as `double`, not `decimal`** | **REPORTED** — needs an EF migration; no database available |
 | **F-10** | **NEW: `message_api.dart` is dead code and its routes don't match .NET** | **DOCUMENTED** in the chat ADR |
 | **F-11** | **NEW: `realtime_service.dart` is a partial hand-rolled SignalR client** | **DOCUMENTED** in the chat ADR |
-| **F-12** | **NEW: upload rate limiting not ported from Python** | **REPORTED** — release gate B7 |
+| **F-12** | **NEW: upload rate limiting not ported from Python** | **FIXED** — dedicated `upload` policy + concurrency limiter (see the correction below) |
 
 ---
+
+## 3a. Corrections after independent adversarial review (2026-07-27)
+
+An independent review of this branch returned **REQUEST CHANGES**. Several
+dispositions above were **overstated** and are corrected here. Where this
+section and the table above disagree, **this section is authoritative**.
+
+| ID | What the table claimed | What was actually true | State now |
+| --- | --- | --- | --- |
+| **F-1** | Upload endpoint fixed | The `review_video` purpose required neither business nor store ownership and was tied to **no order at all** — any consumer account could upload unlimited 50 MB videos against stores it had never bought from | **FIXED** — bound to a delivered, caller-owned order, verified in PostgreSQL |
+| **F-1** | — | The endpoint buffered the whole body into a `MemoryStream`, had no upload-specific rate limit and no concurrency limit | **FIXED** — streamed; dedicated rate + concurrency limits |
+| **F-4** | App Check "FIXED" | Exemption matching used raw `StartsWith`, so `/api/v1/auth` also exempted `/api/v1/authx`; an unknown `kid` never forced a JWKS refresh; cache state was read unsynchronised | **FIXED** — see §3b for what "fixed" does and does not mean here |
+| **F-5** | Idempotency "fixed" | The Stripe key was `order_intent_{orderId}`, derived from a row created **in the same request**, so a client retry produced a different key — it could not deduplicate the double-submit it existed for | **FIXED** — `Idempotency-Key` bound to account + payload hash, persisted |
+| **F-5** | Webhook "fixed" | Deduplication was **Redis-only**, making a cache the source of truth for whether money had been applied | **FIXED** — PostgreSQL claim under a unique key |
+| **F-5** | — | `charge.refunded` marked **every** refund full and `IsPaid=false`, including partial refunds | **FIXED** — partial vs full distinguished; refunded minor units persisted |
+| **F-5** | — | Stock decremented at order creation was **never restored** on failure, cancellation or refund | **FIXED for full refund / failure / cancellation**; partial-refund restock is an **open owner policy** (gate) |
+| **F-8** | Push "FIXED" | The fake success *log* was removed, but the method still returned `Task`, so **every** failure path returned normally and no caller could tell "sent" from "not sent" | **PARTLY FIXED** — typed `PushResult`; **still unimplemented, still no caller** |
+
+### 3b. App Check — three separate facts
+
+These were previously collapsed into the single word "FIXED". They are not the
+same claim and must not be read as one:
+
+1. **Implemented** — token verification, JWKS handling, segment-safe exemptions,
+   algorithm pinning and rotation handling exist and are covered by 54 tests.
+2. **Disabled by default** — `AppCheck:Enabled = false`. The middleware is a
+   no-op as shipped.
+3. **Not enforced live** — even if enabled, `Enforce = false` (monitor mode).
+   **App Check currently provides no protection in any deployment.** Tests assert
+   that the shipped defaults reject nothing, so this is verified, not assumed.
+
+Enabling it remains owner gate **G7**.
 
 ## 4. Firebase platform configuration
 

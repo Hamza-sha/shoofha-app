@@ -83,11 +83,13 @@ Ownership is checked separately from permission: a business account holding
 | No user-controlled paths | client filename is never used — not as a path, an extension, or even sanitised |
 | SVG rejected | explicitly, including `<?xml`, DOCTYPE, comment and **UTF-8 BOM** prefixed forms |
 | Executables rejected | PE (`MZ`), ELF, shebang, zip-family (`PK`, catches `.apk`/`.jar`), `<script`, `<?php` |
-| Timeout/cancellation | `CancellationToken` throughout; `OperationCanceledException` → 499 |
+| Timeout/cancellation | **CORRECTED 2026-07-27.** "`CancellationToken` throughout" was **not true** when written: `EnsureStoreOwnershipAsync` ignored it, and cancellation was caught per call site so the outcome depended on which step noticed first. It is now threaded through every DB query, stream read and storage call, and handled once for the whole operation. **499 has been replaced by 400 + `UPLOAD_CANCELLED`** — 499 is an nginx extension with no RFC meaning, undefined in ASP.NET Core, and the Flutter client never treated it specially |
+| Body handling | **Streamed, not buffered.** The seekable request stream is handed to storage directly (zero copies); a non-seekable body spools to a `DeleteOnClose` temp file. It previously buffered the whole body — up to 50 MB per in-flight video — into a `MemoryStream` |
+| Rate limiting | Dedicated `upload` policy: 20 requests/min per account, **plus** a concurrency limiter of 3 in-flight uploads per account chained into the global limiter |
 | Typed responses | `UploadResponseDto` |
 | No secrets in logs | failures log a category and the purpose only |
 | No public arbitrary upload | every path requires auth + permission + ownership |
-| Ownership on delete/replace | key prefix check + traversal rejection |
+| Ownership on delete | key prefix check + traversal rejection. **CORRECTED 2026-07-27:** this row previously said "delete/replace". **There is no replace endpoint.** Only `DELETE /api/v1/upload` exists; a replacement is a client-side delete followed by a new upload |
 | Never fabricate a URL | storage failure → 502, no DTO, no URL |
 
 ### 2.3 Two deliberate security decisions
@@ -155,9 +157,9 @@ KYC and chat attachments.
 | oversized video | `Oversized_video_is_rejected` |
 | invalid bytes | `Arbitrary_invalid_bytes_are_rejected_not_defaulted_to_jpg` |
 | path traversal | `Traversal_and_malformed_keys_are_rejected` (8 cases) |
-| replacement authorization | `Cannot_delete_another_accounts_object` |
+| cross-account delete | `Cannot_delete_another_accounts_object` |
 | delete authorization | `Owner_can_delete_their_own_object`, `Delete_requires_a_key` |
-| rollback on persistence failure | `Storage_exception_surfaces_as_failure_not_a_fake_url`, `Unconfigured_storage_fails_closed_and_returns_no_url` |
+| **failure never fabricates a URL** | `Storage_exception_surfaces_as_failure_not_a_fake_url`, `Unconfigured_storage_fails_closed_and_returns_no_url`. **CORRECTED 2026-07-27:** this row was previously labelled "rollback on persistence failure". These tests prove no URL is invented on failure — they do **not** prove any rollback or cleanup, and none happens. A failure or cancellation partway through a storage write can leave an orphaned or partial object. See §6 |
 
 Plus: at-the-limit boundary, cross-kind confusion both ways, empty/missing file,
 personal account, viewer role, unknown purpose, purpose/endpoint mismatch, KYC
@@ -188,8 +190,9 @@ still denies those writes.
 | --- | --- |
 | Storage destination undecided | **OWNER** — endpoint is destination-agnostic |
 | KYC upload unavailable | **Intentional.** Fail-closed; owner must provision private storage |
-| Orphaned objects if the client abandons after upload | Known. Flow is upload-then-persist; `UploadApi.delete` exists for cleanup. A sweeper for unreferenced keys is future work |
+| Orphaned objects if the client abandons after upload | Known and **not cleaned up**. The flow is upload-then-persist; `UploadApi.delete` exists but is a client action, so an abandoned or cancelled upload can leave an object with nothing referencing it. **There is no server-side rollback and no sweeper.** Stated plainly because an earlier version of this report implied rollback existed |
 | No virus/malware scanning | Out of scope; format validation is not content scanning |
-| No image re-encoding | Format is validated but not normalised. Re-encoding would strip EXIF (incl. GPS) — recommended follow-up |
+| **EXIF / GPS not stripped — RELEASE GATE B11** | **Images are stored byte-for-byte**, so a photo's embedded GPS coordinates, capture timestamp and device identifiers are published with it on a public CDN URL. A merchant photographing stock at home publishes their home location. Server-side re-encode is **not implemented** in this pass. **Upload must not be described as production-ready while this is open.** |
 | Python `/upload/*` still exists | Should be removed once Flutter is confirmed on .NET, per the CLAUDE.md AI-only boundary |
-| Rate limiting | The Python route had 30/min and 10/min. **Not yet ported** — recommended follow-up |
+| Rate limiting | **RESOLVED 2026-07-27.** Dedicated `upload` policy (20/min per account) plus a concurrency limiter (3 in flight per account). The Python route bounded only request rate; the concurrency bound is new and is what actually caps simultaneous resource use |
+| Review-video authorization | **RESOLVED 2026-07-27.** `review_video` previously required neither business nor store ownership and was tied to no order, so any consumer account could upload unlimited videos against stores it had never bought from. Now bound to a delivered, caller-owned order verified in PostgreSQL |
