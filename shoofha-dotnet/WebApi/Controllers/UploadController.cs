@@ -77,7 +77,8 @@ namespace Shoofha.WebApi.Controllers
             string Permission,
             bool RequiresBusiness,
             bool RequiresStore,
-            bool IsPrivate);
+            bool IsPrivate,
+            bool RequiresDeliveredOrder = false);
 
         private static readonly Dictionary<string, PurposeSpec> Purposes =
             new(StringComparer.Ordinal)
@@ -94,9 +95,13 @@ namespace Shoofha.WebApi.Controllers
                 ["reel_video"] = new("reel_video", UploadKind.Video,
                     Permissions.ReelsCreate, RequiresBusiness: true, RequiresStore: true, IsPrivate: false),
 
-                // Buyer-side: a review video attached to a delivered order.
+                // Buyer-side: a review video attached to a DELIVERED order the
+                // caller actually placed. RequiresDeliveredOrder is what makes that
+                // sentence enforceable rather than aspirational — see
+                // EnsureDeliveredOrderAsync.
                 ["review_video"] = new("review_video", UploadKind.Video,
-                    Permissions.ReviewsCreate, RequiresBusiness: false, RequiresStore: false, IsPrivate: false),
+                    Permissions.ReviewsCreate, RequiresBusiness: false, RequiresStore: false, IsPrivate: false,
+                    RequiresDeliveredOrder: true),
 
                 // KYC. Marked private, which currently means REFUSED — see
                 // EnsurePrivateStorageAvailable below.
@@ -118,8 +123,12 @@ namespace Shoofha.WebApi.Controllers
         public Task<IActionResult> UploadImage(
             IFormFile? file,
             [FromQuery(Name = "purpose")] string? purpose,
-            CancellationToken cancellationToken)
-            => HandleUpload(file, purpose ?? "product_image", UploadKind.Image, cancellationToken);
+            CancellationToken cancellationToken,
+            [FromQuery(Name = "order_id")] string? orderId = null,
+            [FromQuery(Name = "store_id")] string? storeId = null,
+            [FromQuery(Name = "product_id")] string? productId = null)
+            => HandleUpload(file, purpose ?? "product_image", UploadKind.Image,
+                new UploadScope(orderId, storeId, productId), cancellationToken);
 
         [Authorize]
         [RequireAccountContext]
@@ -128,8 +137,23 @@ namespace Shoofha.WebApi.Controllers
         public Task<IActionResult> UploadVideo(
             IFormFile? file,
             [FromQuery(Name = "purpose")] string? purpose,
-            CancellationToken cancellationToken)
-            => HandleUpload(file, purpose ?? "reel_video", UploadKind.Video, cancellationToken);
+            CancellationToken cancellationToken,
+            [FromQuery(Name = "order_id")] string? orderId = null,
+            [FromQuery(Name = "store_id")] string? storeId = null,
+            [FromQuery(Name = "product_id")] string? productId = null)
+            => HandleUpload(file, purpose ?? "reel_video", UploadKind.Video,
+                new UploadScope(orderId, storeId, productId), cancellationToken);
+
+        /// <summary>
+        /// Identifiers a caller may supply to narrow an upload.
+        ///
+        /// EVERY value here is UNTRUSTED. None of it is written into the object
+        /// key, and none of it is accepted without being re-resolved against
+        /// PostgreSQL under the authenticated account. It exists so the server can
+        /// be told which delivered order a review video belongs to — not so the
+        /// client can assert anything about ownership.
+        /// </summary>
+        private sealed record UploadScope(string? OrderId, string? StoreId, string? ProductId);
 
         /// <summary>
         /// Deletes a previously uploaded object.
@@ -186,6 +210,7 @@ namespace Shoofha.WebApi.Controllers
             IFormFile? file,
             string purposeKey,
             UploadKind endpointKind,
+            UploadScope scope,
             CancellationToken cancellationToken)
         {
             if (!Purposes.TryGetValue(purposeKey, out var spec))
@@ -205,8 +230,13 @@ namespace Shoofha.WebApi.Controllers
 
             // Permission alone is not ownership: a business account with
             // products.create still must actually own a storefront.
-            var ownership = await EnsureStoreOwnershipAsync(spec);
+            var ownership = await EnsureStoreOwnershipAsync(spec, cancellationToken);
             if (ownership != null) return ownership;
+
+            // Buyer-side purposes are scoped to a specific delivered order that the
+            // caller actually placed. Checked BEFORE a single byte is read.
+            var orderScope = await EnsureDeliveredOrderAsync(spec, scope, cancellationToken);
+            if (orderScope != null) return orderScope;
 
             var privateBlocked = EnsurePrivateStorageAvailable(spec);
             if (privateBlocked != null) return privateBlocked;
@@ -314,16 +344,104 @@ namespace Shoofha.WebApi.Controllers
         /// upload product/reel media even with no storefront — the exact
         /// "authenticated but unauthorized" hole the Python route had.
         /// </summary>
-        private async Task<IActionResult?> EnsureStoreOwnershipAsync(PurposeSpec spec)
+        private async Task<IActionResult?> EnsureStoreOwnershipAsync(
+            PurposeSpec spec, CancellationToken cancellationToken)
         {
             if (!spec.RequiresStore) return null;
 
             var owns = await _db.Stores
                 .AsNoTracking()
-                .AnyAsync(s => s.AccountId == _ctx.AccountId);
+                .AnyAsync(s => s.AccountId == _ctx.AccountId, cancellationToken);
 
             if (!owns)
                 return Error(404, "STORE_NOT_FOUND", "أنشئ متجر أولاً");
+
+            return null;
+        }
+
+        /// <summary>
+        /// Binds a buyer-side upload to a real, delivered, caller-owned order.
+        ///
+        /// WHY THIS EXISTS: `review_video` is the one purpose a plain consumer
+        /// account may use. Before this check, "may upload a review video" meant
+        /// only "is signed in and holds reviews.create" — which every consumer
+        /// account holds. Any user could therefore push 50 MB videos into the
+        /// bucket indefinitely, and attach them to stores and products they had
+        /// never bought from. That is both a storage-abuse vector and a
+        /// review-fraud vector.
+        ///
+        /// EVERY FACT BELOW COMES FROM POSTGRESQL, NOT FROM THE REQUEST. The client
+        /// says which order it means; the database says whether that order exists,
+        /// who placed it, whether it was delivered, and which store and products it
+        /// actually contains. A supplied store_id/product_id is only ever used as an
+        /// assertion to be *checked against* the order — never as a source of truth,
+        /// and never as an input to the object key.
+        ///
+        /// The delivered-status vocabulary is taken from the existing domain, not
+        /// invented here: <c>ReviewsController.CreateReview</c> already gates on
+        /// <c>Status == "delivered"</c>, and `Order.Status` documents the set as
+        /// pending/processing/shipped/delivered/cancelled. Keeping the two gates
+        /// identical is the point — an upload that could never be attached to a
+        /// review should not be accepted in the first place.
+        /// </summary>
+        private async Task<IActionResult?> EnsureDeliveredOrderAsync(
+            PurposeSpec spec, UploadScope scope, CancellationToken cancellationToken)
+        {
+            if (!spec.RequiresDeliveredOrder) return null;
+
+            if (string.IsNullOrWhiteSpace(scope.OrderId))
+                return Error(400, "UPLOAD_ORDER_REQUIRED",
+                    "يجب تحديد الطلب المرتبط بالتقييم");
+
+            var order = await _db.Orders
+                .AsNoTracking()
+                .Where(o => o.Id == scope.OrderId)
+                .Select(o => new { o.Id, o.BuyerAccountId, o.Status, o.StoreId })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (order == null)
+                return Error(404, "ORDER_NOT_FOUND", "الطلب المحدد غير موجود");
+
+            if (!string.Equals(order.BuyerAccountId, _ctx.AccountId, StringComparison.Ordinal))
+                return Error(403, "ACCOUNT_ACCESS_DENIED", "لا يمكنك تقييم طلب لا يخص حسابك");
+
+            if (!string.Equals(order.Status, "delivered", StringComparison.OrdinalIgnoreCase))
+                return Error(400, "ORDER_NOT_DELIVERED", "لا يمكن تقييم الطلب قبل التوصيل الفعلي");
+
+            // If the caller asserted a store, it must be THIS order's store.
+            if (!string.IsNullOrWhiteSpace(scope.StoreId) &&
+                !string.Equals(scope.StoreId, order.StoreId, StringComparison.Ordinal))
+            {
+                return Error(403, "REVIEW_SCOPE_MISMATCH",
+                    "لا يمكن إرفاق فيديو لمتجر خارج هذا الطلب");
+            }
+
+            // If the caller asserted a product, it must be a line item ON this order.
+            if (!string.IsNullOrWhiteSpace(scope.ProductId))
+            {
+                var inOrder = await _db.OrderItems
+                    .AsNoTracking()
+                    .AnyAsync(i => i.OrderId == order.Id && i.ProductId == scope.ProductId,
+                        cancellationToken);
+
+                if (!inOrder)
+                    return Error(403, "REVIEW_SCOPE_MISMATCH",
+                        "لا يمكن إرفاق فيديو لمنتج خارج هذا الطلب");
+            }
+
+            // Already reviewed → the video could never be attached, so accepting it
+            // would only consume storage. One review per account per store+product
+            // is the rule ReviewsController enforces; this mirrors it.
+            var alreadyReviewed = await _db.Reviews
+                .AsNoTracking()
+                .AnyAsync(r =>
+                    r.AuthorAccountId == _ctx.AccountId &&
+                    r.StoreId == order.StoreId &&
+                    r.ProductId == scope.ProductId,
+                    cancellationToken);
+
+            if (alreadyReviewed)
+                return Error(409, "REVIEW_DUPLICATE", "لقد قمت بتقييم هذا المنتج بالفعل");
 
             return null;
         }

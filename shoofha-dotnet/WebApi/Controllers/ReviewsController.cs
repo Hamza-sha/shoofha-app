@@ -72,6 +72,21 @@ namespace Shoofha.WebApi.Controllers
                 return Error(403, "ACCOUNT_ACCESS_DENIED", "لا يمكنك تقييم طلب لا يخص حسابك");
             if (order.Status.ToLower() != "delivered")
                 return Error(400, "ORDER_NOT_DELIVERED", "لا يمكن تقييم الطلب قبل التوصيل الفعلي");
+
+            // The order gate alone is not enough: it proves the caller bought
+            // SOMETHING, not that they bought THIS. Without the two checks below, a
+            // buyer with any one delivered order could post a verified-purchase
+            // review against any store and any product in the catalogue — the
+            // "verified purchase" badge would then be attached to a purchase that
+            // never happened. The same scope rule is enforced on the upload side
+            // (UploadController.EnsureDeliveredOrderAsync); keeping them identical
+            // is deliberate.
+            if (!string.Equals(req.StoreId, order.StoreId, StringComparison.Ordinal))
+                return Error(403, "REVIEW_SCOPE_MISMATCH", "لا يمكن تقييم متجر خارج هذا الطلب");
+
+            if (!string.IsNullOrEmpty(req.ProductId) &&
+                !order.Items.Any(i => i.ProductId == req.ProductId))
+                return Error(403, "REVIEW_SCOPE_MISMATCH", "لا يمكن تقييم منتج خارج هذا الطلب");
             // Configurable settle window after delivery (default 1h) — reduces impulsive/abusive
             // reviews before the buyer has actually used the product. See docs (A6).
             var minHours = _config.GetValue<double?>("Reviews:MinHoursAfterDelivery") ?? 1.0;
