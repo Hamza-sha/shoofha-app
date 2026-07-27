@@ -1,278 +1,317 @@
 using System;
-using System.Collections.Generic;
-using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.Abstractions;
-using Microsoft.AspNetCore.Mvc.Controllers;
-using Microsoft.AspNetCore.Mvc.Filters;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
-using Shoofha.Application.Interfaces;
-using Shoofha.Infrastructure.Data;
-using Shoofha.Infrastructure.Services;
-using Shoofha.WebApi.Filters;
+using Shoofha.Domain.Entities;
 using Xunit;
 
 namespace Shoofha.Tests
 {
     /// <summary>
-    /// Request-level idempotency.
+    /// Request-level idempotency, driven over a REAL HTTP pipeline.
     ///
-    /// The review finding was that idempotency was derived from a newly created
-    /// Order ID — a value that DIFFERS on every retry, so it could not deduplicate
-    /// the client double-submit it was supposed to prevent. These tests drive the
-    /// filter that replaced it.
+    /// WHY THESE REPLACED THE PREVIOUS TESTS. The old suite built a
+    /// <c>DefaultHttpContext</c>, handed the filter a fresh <c>MemoryStream</c> and
+    /// invoked <c>OnActionExecutionAsync</c> directly. Every assertion passed — and
+    /// the mechanism was broken in production, because an MVC action filter runs
+    /// AFTER model binding, and model binding has already read the request body to
+    /// its end. <c>EnableBuffering()</c> at that point captures nothing, so the
+    /// "request hash" was the hash of an empty body on every real request. Two
+    /// different orders sent with the same key therefore hashed identically and the
+    /// second caller was handed the first caller's response instead of a 409.
+    ///
+    /// A synthetic <c>HttpContext</c> cannot express that bug: nothing in it
+    /// consumes the body. So these tests post actual JSON over actual HTTP, through
+    /// actual routing, authentication and model binding, and one of them asserts
+    /// specifically that the controller still received the body after the
+    /// middleware read it.
     /// </summary>
-    public class IdempotencyTests
+    public class IdempotencyTests : IAsyncLifetime
     {
-        private static readonly AccountPermissionResolver Perms = new();
+        private RelationalApiHost _api = null!;
 
-        private static AccountContext Ctx(string accountId)
+        private const string User1 = "u-1";
+        private const string Account1 = "acc-1";
+        private const string User2 = "u-2";
+        private const string Account2 = "acc-2";
+
+        private const string Body = """{"store_id":"s1","quantity":1}""";
+        private const string OtherBody = """{"store_id":"s2","quantity":7}""";
+
+        public async Task InitializeAsync()
         {
-            var ctx = new AccountContext();
-            ctx.Populate($"u-{accountId}", accountId, "consumer", "owner", "active", Perms.ForRole("owner"));
-            return ctx;
+            _api = await RelationalApiHost.StartAsync();
+            await _api.SeedAccountAsync(User1, Account1);
+            await _api.SeedAccountAsync(User2, Account2);
         }
 
-        private static ApplicationDbContext SharedDb(string name)
-        {
-            var options = new DbContextOptionsBuilder<ApplicationDbContext>()
-                .UseInMemoryDatabase(name)
-                .ConfigureWarnings(w => w.Ignore(
-                    Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning))
-                .Options;
-            return new ApplicationDbContext(options);
-        }
+        public async Task DisposeAsync() => await _api.DisposeAsync();
 
-        /// <summary>Runs the filter around a stub action and returns what the caller
-        /// would receive, plus whether the action actually ran.</summary>
-        private static async Task<(IActionResult? Result, bool ActionRan)> Invoke(
-            ApplicationDbContext db,
-            IAccountContext ctx,
-            string? key,
-            string body,
-            Func<IActionResult> action,
-            string path = "/api/v1/orders",
-            string query = "")
-        {
-            var http = new DefaultHttpContext();
-            http.Request.Method = "POST";
-            http.Request.Path = path;
-            http.Request.QueryString = new QueryString(query);
-            http.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
-            http.Request.ContentType = "application/json";
+        private Task<HttpResponseMessage> Send(
+            string user, string? key, string? body, string path = "/api/v1/probe/orders") =>
+            _api.Client.SendAsync(_api.Post(path, user, key, body));
 
-            if (key != null) http.Request.Headers[IdempotencyFilter.HeaderName] = key;
+        private static async Task<string> Text(HttpResponseMessage r) =>
+            await r.Content.ReadAsStringAsync();
 
-            var actionContext = new ActionContext(http, new RouteData(), new ControllerActionDescriptor());
+        private static string CodeOf(string json) =>
+            JsonDocument.Parse(json).RootElement.GetProperty("code").GetString()!;
 
-            var executing = new ActionExecutingContext(
-                actionContext, new List<IFilterMetadata>(),
-                new Dictionary<string, object?>(), controller: null!);
-
-            var ran = false;
-
-            var filter = new IdempotencyFilter(db, ctx, NullLogger<IdempotencyFilter>.Instance);
-
-            await filter.OnActionExecutionAsync(executing, () =>
-            {
-                ran = true;
-                var executed = new ActionExecutedContext(
-                    actionContext, new List<IFilterMetadata>(), controller: null!)
-                {
-                    Result = action()
-                };
-                return Task.FromResult(executed);
-            });
-
-            // When the filter short-circuits it sets Result and never calls next().
-            return (executing.Result ?? action(), ran);
-        }
-
-        private static IActionResult Created(string orderId) =>
-            new ObjectResult(new { id = orderId, status = "pending" }) { StatusCode = 201 };
-
-        private const string Body = """{"store_id":"s1","items":[{"product_id":"p1","quantity":1}]}""";
-
-        // ── Without a key, nothing changes ────────────────────────────────
+        // ── The defect the middleware exists to fix ───────────────────────
 
         [Fact]
-        public async Task A_request_without_a_key_always_executes()
+        public async Task The_same_key_with_a_different_body_is_rejected_over_real_http()
         {
-            await using var db = SharedDb(Guid.NewGuid().ToString());
+            // THE REGRESSION TEST. Under the action-filter implementation both
+            // requests hashed an empty body, so this returned the FIRST order's
+            // response with 201 — a fabricated success for an order that was never
+            // created.
+            var first = await Send(User1, "k1", Body);
+            Assert.Equal(HttpStatusCode.Created, first.StatusCode);
 
-            var (_, ran1) = await Invoke(db, Ctx("acc1"), null, Body, () => Created("o1"));
-            var (_, ran2) = await Invoke(db, Ctx("acc1"), null, Body, () => Created("o2"));
+            var second = await Send(User1, "k1", OtherBody);
 
-            // The header is optional; already-released clients must keep working.
-            Assert.True(ran1);
-            Assert.True(ran2);
-            Assert.Equal(0, await db.IdempotencyRecords.CountAsync());
+            Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+            Assert.Equal("IDEMPOTENCY_KEY_REUSED", CodeOf(await Text(second)));
+            Assert.Equal(1, _api.Probe.Executions);
         }
 
         [Fact]
-        public async Task A_blank_key_is_treated_as_absent()
+        public async Task Model_binding_still_receives_the_body_the_middleware_read()
         {
-            await using var db = SharedDb(Guid.NewGuid().ToString());
-            var (_, ran) = await Invoke(db, Ctx("acc1"), "   ", Body, () => Created("o1"));
+            // The mirror-image failure: rewinding is what stops the middleware from
+            // starving the controller. Without the reset the DTO binds as null and
+            // the endpoint silently sees an empty order.
+            var response = await Send(User1, "k1", Body);
 
-            Assert.True(ran);
-            Assert.Equal(0, await db.IdempotencyRecords.CountAsync());
-        }
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            Assert.True(_api.Probe.BoundStoreIds.TryDequeue(out var storeId));
+            Assert.Equal("s1", storeId);
 
-        // ── Same key, same payload → replay ───────────────────────────────
-
-        [Fact]
-        public async Task The_same_key_and_payload_replays_the_original_result()
-        {
-            await using var db = SharedDb(Guid.NewGuid().ToString());
-
-            var (first, ran1) = await Invoke(db, Ctx("acc1"), "k1", Body, () => Created("order-A"));
-            Assert.True(ran1);
-            Assert.Equal(201, (first as ObjectResult)?.StatusCode);
-
-            // The retry: same key, same body. The action must NOT run again —
-            // this is the double-charge the old order-id-derived key could not stop.
-            var (second, ran2) = await Invoke(db, Ctx("acc1"), "k1", Body, () => Created("order-B"));
-
-            Assert.False(ran2);
-
-            var replay = Assert.IsType<ContentResult>(second);
-            Assert.Equal(201, replay.StatusCode);
-            Assert.Contains("order-A", replay.Content);
-            Assert.DoesNotContain("order-B", replay.Content!);
+            // And it is echoed back through the real serializer, snake_case and all.
+            Assert.Contains("\"store_id\":\"s1\"", await Text(response));
         }
 
         [Fact]
-        public async Task A_replayed_response_uses_the_wire_naming_policy()
+        public async Task The_request_hash_is_not_the_hash_of_an_empty_body()
         {
-            await using var db = SharedDb(Guid.NewGuid().ToString());
+            // Directly asserts the property the old implementation lost: two
+            // different bodies under the same account and endpoint must produce two
+            // different hashes.
+            await Send(User1, "k1", Body);
+            await Send(User1, "k2", OtherBody);
 
-            await Invoke(db, Ctx("acc1"), "k1", Body,
-                () => new ObjectResult(new { OrderId = "o1", IsPaid = false }) { StatusCode = 201 });
+            var hashes = await _api.WithDbAsync(db => db.IdempotencyRecords
+                .AsNoTracking().Select(r => r.RequestHash).ToListAsync());
 
-            var (second, _) = await Invoke(db, Ctx("acc1"), "k1", Body, () => Created("other"));
+            Assert.Equal(2, hashes.Count);
+            Assert.Equal(2, hashes.Distinct().Count());
+        }
 
-            // snake_case, matching Program.cs's JsonSerializerOptions — a replay
-            // must be indistinguishable from the original response.
-            var replay = Assert.IsType<ContentResult>(second);
-            Assert.Contains("order_id", replay.Content!);
-            Assert.Contains("is_paid", replay.Content!);
+        // ── Replay ────────────────────────────────────────────────────────
+
+        [Fact]
+        public async Task The_same_key_and_body_replays_the_original_response()
+        {
+            var first = await Send(User1, "k1", Body);
+            var firstText = await Text(first);
+
+            var second = await Send(User1, "k1", Body);
+            var secondText = await Text(second);
+
+            Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+            Assert.Equal(firstText, secondText);
+            Assert.Contains("probe-1", secondText);
+
+            // The action must NOT have run a second time — this is the double
+            // submit the mechanism exists for.
+            Assert.Equal(1, _api.Probe.Executions);
         }
 
         [Fact]
-        public async Task Idempotency_survives_a_new_request_scope()
+        public async Task A_replay_is_marked_so_a_client_can_tell()
         {
-            var name = Guid.NewGuid().ToString();
+            await Send(User1, "k1", Body);
+            var replay = await Send(User1, "k1", Body);
 
-            await using (var db1 = SharedDb(name))
-                await Invoke(db1, Ctx("acc1"), "k1", Body, () => Created("order-A"));
-
-            // A different DbContext — a different request, or a different instance.
-            // Persisted, so it works; an in-memory dictionary would not.
-            await using var db2 = SharedDb(name);
-            var (second, ran) = await Invoke(db2, Ctx("acc1"), "k1", Body, () => Created("order-B"));
-
-            Assert.False(ran);
-            Assert.Contains("order-A", Assert.IsType<ContentResult>(second).Content!);
-        }
-
-        // ── Same key, different payload → rejected ────────────────────────
-
-        [Fact]
-        public async Task The_same_key_with_a_different_payload_is_rejected()
-        {
-            await using var db = SharedDb(Guid.NewGuid().ToString());
-
-            await Invoke(db, Ctx("acc1"), "k1", Body, () => Created("order-A"));
-
-            var different = """{"store_id":"s2","items":[{"product_id":"p9","quantity":7}]}""";
-            var (second, ran) = await Invoke(db, Ctx("acc1"), "k1", different, () => Created("order-B"));
-
-            Assert.False(ran);
-
-            var result = Assert.IsType<ObjectResult>(second);
-            Assert.Equal(409, result.StatusCode);
-            Assert.Equal("IDEMPOTENCY_KEY_REUSED",
-                result.Value!.GetType().GetProperty("code")!.GetValue(result.Value));
-        }
-
-        [Fact]
-        public async Task The_query_string_is_part_of_the_request_identity()
-        {
-            await using var db = SharedDb(Guid.NewGuid().ToString());
-
-            await Invoke(db, Ctx("acc1"), "k1", Body, () => Created("order-A"), query: "?a=1");
-            var (second, ran) = await Invoke(db, Ctx("acc1"), "k1", Body, () => Created("order-B"), query: "?a=2");
-
-            Assert.False(ran);
-            Assert.Equal(409, (second as ObjectResult)?.StatusCode);
+            Assert.True(replay.Headers.TryGetValues("Idempotent-Replay", out var values));
+            Assert.Equal("true", values!.Single());
         }
 
         // ── Scoping ───────────────────────────────────────────────────────
 
         [Fact]
-        public async Task Keys_are_scoped_per_account()
+        public async Task Two_accounts_may_use_the_same_key_independently()
         {
-            await using var db = SharedDb(Guid.NewGuid().ToString());
+            var first = await Send(User1, "shared-key", Body);
+            var second = await Send(User2, "shared-key", Body);
 
-            await Invoke(db, Ctx("acc1"), "shared-key", Body, () => Created("order-A"));
+            Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+            Assert.Equal(HttpStatusCode.Created, second.StatusCode);
 
-            // A different account using the same key string must not collide with,
-            // or be able to read, the first account's stored response.
-            var (second, ran) = await Invoke(db, Ctx("acc2"), "shared-key", Body, () => Created("order-B"));
-
-            Assert.True(ran);
-            Assert.Equal(201, (second as ObjectResult)?.StatusCode);
+            // Both ran: one account must never be handed another's stored response.
+            Assert.Equal(2, _api.Probe.Executions);
+            Assert.NotEqual(await Text(first), await Text(second));
         }
 
         [Fact]
-        public async Task Keys_are_scoped_per_endpoint()
+        public async Task The_same_key_on_a_different_endpoint_is_a_different_request()
         {
-            await using var db = SharedDb(Guid.NewGuid().ToString());
+            await Send(User1, "k1", Body);
+            var other = await Send(User1, "k1", Body, "/api/v1/probe/orders/unmarked");
 
-            await Invoke(db, Ctx("acc1"), "k1", Body, () => Created("order-A"));
+            // The second endpoint is not idempotent at all, so it simply runs.
+            Assert.Equal(HttpStatusCode.Created, other.StatusCode);
+            Assert.Equal(2, _api.Probe.Executions);
+        }
 
-            // The same key on a different operation is a different request, not a
-            // replay of the first.
-            var (_, ran) = await Invoke(db, Ctx("acc1"), "k1", Body, () => Created("x"),
-                path: "/api/v1/checkout");
+        [Fact]
+        public async Task The_query_string_is_part_of_the_request_identity()
+        {
+            var first = await Send(User1, "k1", Body, "/api/v1/probe/orders?a=1");
+            Assert.Equal(HttpStatusCode.Created, first.StatusCode);
 
-            Assert.True(ran);
+            var second = await Send(User1, "k1", Body, "/api/v1/probe/orders?a=2");
+
+            Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+            Assert.Equal("IDEMPOTENCY_KEY_REUSED", CodeOf(await Text(second)));
+        }
+
+        // ── Opt-in and header handling ────────────────────────────────────
+
+        [Fact]
+        public async Task An_endpoint_without_the_attribute_is_untouched()
+        {
+            await Send(User1, "k1", Body, "/api/v1/probe/orders/unmarked");
+            await Send(User1, "k1", Body, "/api/v1/probe/orders/unmarked");
+
+            Assert.Equal(2, _api.Probe.Executions);
+            Assert.Equal(0, await _api.WithDbAsync(db => db.IdempotencyRecords.CountAsync()));
+        }
+
+        [Fact]
+        public async Task A_request_without_a_key_always_executes()
+        {
+            await Send(User1, null, Body);
+            await Send(User1, null, Body);
+
+            // The header is optional; already-released clients must keep working.
+            Assert.Equal(2, _api.Probe.Executions);
+            Assert.Equal(0, await _api.WithDbAsync(db => db.IdempotencyRecords.CountAsync()));
+        }
+
+        [Fact]
+        public async Task A_blank_key_is_treated_as_absent()
+        {
+            var response = await Send(User1, "   ", Body);
+
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            Assert.Equal(0, await _api.WithDbAsync(db => db.IdempotencyRecords.CountAsync()));
+        }
+
+        [Fact]
+        public async Task An_overlong_key_is_refused_rather_than_truncated()
+        {
+            // Truncating would silently merge two distinct keys into one.
+            var response = await Send(User1, new string('k', 300), Body);
+
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal("IDEMPOTENCY_KEY_INVALID", CodeOf(await Text(response)));
+            Assert.Equal(0, _api.Probe.Executions);
+        }
+
+        [Fact]
+        public async Task An_unauthenticated_request_is_left_to_the_endpoints_own_authorization()
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/probe/orders")
+            {
+                Content = new StringContent(Body, Encoding.UTF8, "application/json")
+            };
+            request.Headers.TryAddWithoutValidation("Idempotency-Key", "k1");
+
+            var response = await _api.Client.SendAsync(request);
+
+            // 401 from [Authorize], not a middleware-invented error.
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Equal(0, await _api.WithDbAsync(db => db.IdempotencyRecords.CountAsync()));
+        }
+
+        // ── Bodies that are not well-formed orders ────────────────────────
+
+        [Fact]
+        public async Task Malformed_json_is_rejected_by_the_endpoint_not_the_middleware()
+        {
+            var response = await Send(User1, "k1", "{ this is not json ");
+
+            // Model binding refuses it. The point is that the middleware hashed the
+            // bytes without trying to parse them, and did not turn a 400 into a 500.
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+            // A failed request is not pinned to the key: the retry below must be
+            // allowed to succeed rather than replay the 400 forever.
+            var retry = await Send(User1, "k1", Body);
+            Assert.Equal(HttpStatusCode.Created, retry.StatusCode);
+        }
+
+        [Fact]
+        public async Task Two_different_malformed_bodies_under_one_key_still_differ()
+        {
+            await Send(User1, "k1", "{ broken a ");
+            var second = await Send(User1, "k1", "{ broken b ");
+
+            // Neither succeeded, so neither is recorded, and the second is judged on
+            // its own merits rather than being conflated with the first.
+            Assert.Equal(HttpStatusCode.BadRequest, second.StatusCode);
+            Assert.Equal(0, await _api.WithDbAsync(db => db.IdempotencyRecords.CountAsync()));
+        }
+
+        [Fact]
+        public async Task An_empty_body_is_hashed_as_an_empty_body_and_not_confused_with_content()
+        {
+            var empty = await Send(User1, "k1", "");
+            Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+
+            // The distinguishing assertion: a request that really is empty must not
+            // collide with one that has content. Under the old implementation every
+            // request looked exactly like this one.
+            var withBody = await Send(User1, "k2", Body);
+            Assert.Equal(HttpStatusCode.Created, withBody.StatusCode);
+
+            var hashes = await _api.WithDbAsync(db => db.IdempotencyRecords
+                .AsNoTracking().Select(r => r.RequestHash).ToListAsync());
+            Assert.Single(hashes);
         }
 
         // ── What is and is not recorded ───────────────────────────────────
 
         [Fact]
-        public async Task A_failed_request_is_not_recorded()
+        public async Task A_failed_request_is_not_pinned_to_the_key()
         {
-            await using var db = SharedDb(Guid.NewGuid().ToString());
+            var failed = await Send(User1, "k1", Body, "/api/v1/probe/orders/fail");
+            Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
 
-            await Invoke(db, Ctx("acc1"), "k1", Body,
-                () => new ObjectResult(new { code = "ORDER_FAILED" }) { StatusCode = 500 });
+            Assert.Equal(0, await _api.WithDbAsync(db => db.IdempotencyRecords.CountAsync()));
 
-            Assert.Equal(0, await db.IdempotencyRecords.CountAsync());
-
-            // A retry after a transient failure must be allowed to succeed rather
-            // than replay the 500 forever.
-            var (_, ran) = await Invoke(db, Ctx("acc1"), "k1", Body, () => Created("order-A"));
-            Assert.True(ran);
+            // A retry after a transient failure must be allowed to succeed.
+            var retry = await Send(User1, "k1", Body, "/api/v1/probe/orders/fail");
+            Assert.Equal(HttpStatusCode.InternalServerError, retry.StatusCode);
+            Assert.Equal(2, _api.Probe.Executions);
         }
 
         [Fact]
         public async Task The_request_body_is_hashed_not_stored()
         {
-            await using var db = SharedDb(Guid.NewGuid().ToString());
+            const string sensitive =
+                """{"store_id":"s1","delivery_address":"Flat 4, 12 Rainbow St, Amman"}""";
 
-            const string sensitive = """{"store_id":"s1","delivery_address":"Flat 4, 12 Rainbow St, Amman"}""";
-            await Invoke(db, Ctx("acc1"), "k1", sensitive, () => Created("order-A"));
+            await Send(User1, "k1", sensitive);
 
-            var record = await db.IdempotencyRecords.AsNoTracking().SingleAsync();
+            var record = await _api.WithDbAsync(db =>
+                db.IdempotencyRecords.AsNoTracking().SingleAsync());
 
             // The table must not become a second, longer-lived copy of the buyer's
             // address.
@@ -282,32 +321,70 @@ namespace Shoofha.Tests
         }
 
         [Fact]
-        public async Task An_overlong_key_is_refused_rather_than_truncated()
+        public async Task The_stored_key_is_the_clients_and_not_derived_from_the_created_id()
         {
-            await using var db = SharedDb(Guid.NewGuid().ToString());
+            await Send(User1, "client-chosen-key", Body);
 
-            // Truncating would silently merge two distinct keys into one.
-            var (result, ran) = await Invoke(
-                db, Ctx("acc1"), new string('k', 300), Body, () => Created("order-A"));
+            var record = await _api.WithDbAsync(db =>
+                db.IdempotencyRecords.AsNoTracking().SingleAsync());
 
-            Assert.False(ran);
-            Assert.Equal(400, (result as ObjectResult)?.StatusCode);
+            // A key derived from the created order id would differ on every attempt
+            // — the original defect. The stored key is the client's, which is
+            // repeatable across retries.
+            Assert.Equal("client-chosen-key", record.Key);
+            Assert.DoesNotContain("probe-", record.Key);
+
+            // And it is namespaced by the account, not global.
+            Assert.Equal(Account1, record.AccountId);
         }
 
         [Fact]
-        public async Task The_key_is_not_derived_from_the_created_order_id()
+        public async Task The_stored_endpoint_is_the_normalized_route_not_the_query()
         {
-            await using var db = SharedDb(Guid.NewGuid().ToString());
+            await Send(User1, "k1", Body, "/api/v1/probe/orders?a=1");
 
-            await Invoke(db, Ctx("acc1"), "client-chosen-key", Body, () => Created("server-order-id"));
+            var record = await _api.WithDbAsync(db =>
+                db.IdempotencyRecords.AsNoTracking().SingleAsync());
 
-            var record = await db.IdempotencyRecords.AsNoTracking().SingleAsync();
+            Assert.Equal("POST api/v1/probe/orders", record.Endpoint);
+        }
 
-            // The stored key is the CLIENT's, which is repeatable across retries.
-            // A key derived from the created order id would differ every attempt —
-            // the defect this replaced.
-            Assert.Equal("client-chosen-key", record.Key);
-            Assert.DoesNotContain("server-order-id", record.Key);
+        [Fact]
+        public async Task A_replayed_response_keeps_the_wire_naming_policy()
+        {
+            await Send(User1, "k1", Body);
+            var replay = await Send(User1, "k1", Body);
+
+            // snake_case, matching Program.cs's JsonSerializerOptions — a replay
+            // must be indistinguishable from the original response.
+            Assert.Contains("\"store_id\"", await Text(replay));
+        }
+
+        // ── Cancellation ──────────────────────────────────────────────────
+
+        [Fact]
+        public async Task A_cancelled_request_records_nothing()
+        {
+            using var cts = new System.Threading.CancellationTokenSource();
+
+            var pending = _api.Client.SendAsync(
+                _api.Post("/api/v1/probe/orders/slow", User1, "k1", Body), cts.Token);
+
+            // Give the request time to reach the action and block on the gate.
+            await Task.Delay(200);
+            cts.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+
+            _api.Probe.Gate.Release();
+
+            // Nothing is COMPLETED, so a later retry is never handed a response for
+            // an operation whose outcome nobody observed.
+            var completed = await _api.WithDbAsync(db => db.IdempotencyRecords
+                .AsNoTracking()
+                .CountAsync(r => r.Status == IdempotencyStatus.Completed));
+
+            Assert.Equal(0, completed);
         }
     }
 }

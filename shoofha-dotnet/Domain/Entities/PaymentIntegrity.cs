@@ -89,13 +89,66 @@ namespace Shoofha.Domain.Entities
         /// </summary>
         public string RequestHash { get; set; } = null!;
 
-        /// <summary>HTTP status of the original response, replayed verbatim.</summary>
-        public int StatusCode { get; set; }
+        /// <summary>
+        /// Lifecycle of the claim.
+        ///
+        /// A record is created BEFORE the action runs, not after it. Recording only
+        /// completed work left a window in which two concurrent requests carrying
+        /// the same key both found "no record", both executed, and both created an
+        /// order and decremented stock — the exact double-submit the mechanism
+        /// exists to prevent. The claim closes that window: the unique index admits
+        /// exactly one <see cref="InProgress"/> row, and the loser never reaches the
+        /// action.
+        /// </summary>
+        public string Status { get; set; } = IdempotencyStatus.InProgress;
 
-        /// <summary>Serialized original response body, replayed verbatim so a
-        /// retry is indistinguishable from the first call.</summary>
-        public string ResponseBody { get; set; } = null!;
+        /// <summary>
+        /// Changes on every claim and takeover, and is configured as a concurrency
+        /// token. Reacquiring a stale claim is therefore a single conditional UPDATE
+        /// — two instances that both decide a claim is stale cannot both win it,
+        /// because the second one's WHERE clause no longer matches.
+        /// </summary>
+        public string ClaimToken { get; set; } = Guid.NewGuid().ToString("N");
+
+        /// <summary>HTTP status of the original response, replayed verbatim. Null
+        /// while the claim is still in progress.</summary>
+        public int? StatusCode { get; set; }
+
+        /// <summary>
+        /// Serialized original response body, replayed verbatim so a retry is
+        /// indistinguishable from the first call.
+        ///
+        /// Null while in progress, and null once retention has expired the body —
+        /// see <c>PaymentIntegrityRetentionJob</c>. A record whose body has been
+        /// dropped still prevents re-execution; it just cannot pretend to be the
+        /// original response, and says so.
+        /// </summary>
+        public string? ResponseBody { get; set; }
+
+        /// <summary>True when the original response exceeded the retention ceiling
+        /// and was deliberately not stored. Replay refuses rather than inventing a
+        /// body.</summary>
+        public bool ResponseTruncated { get; set; }
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+        /// <summary>When the current claim was taken (or last reacquired). The lease
+        /// is measured from here.</summary>
+        public DateTime ClaimedAt { get; set; } = DateTime.UtcNow;
+
+        /// <summary>Set once the action finished and its response was recorded.</summary>
+        public DateTime? CompletedAt { get; set; }
+    }
+
+    /// <summary>Values for <see cref="IdempotencyRecord.Status"/>.</summary>
+    public static class IdempotencyStatus
+    {
+        /// <summary>Claimed; the action is running (or the process that claimed it
+        /// died, which the lease in <see cref="IdempotencyRecord.ClaimedAt"/>
+        /// eventually reveals).</summary>
+        public const string InProgress = "in_progress";
+
+        /// <summary>The action finished successfully and its response is stored.</summary>
+        public const string Completed = "completed";
     }
 }

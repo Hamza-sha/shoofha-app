@@ -377,6 +377,18 @@ catch (Exception ex)
     Log.Warning(ex, "Could not register feed-data-retention recurring job (Hangfire storage unavailable).");
 }
 
+// Request-level idempotency.
+//
+// PLACEMENT IS THE FIX. This used to be an MVC action filter, which runs AFTER
+// model binding — and model binding has already read the request body to its
+// end, so the filter's EnableBuffering() call captured nothing and every request
+// hashed as an empty body. Here it sits after UseRouting (so endpoint metadata,
+// and therefore [Idempotent], is visible) and after UseAuthentication (so the
+// account can be resolved), but BEFORE MapControllers — which is before model
+// binding. The body is read while it is still unread, and rewound so MVC binds
+// exactly the same bytes.
+app.UseMiddleware<Shoofha.WebApi.Middleware.IdempotencyMiddleware>();
+
 app.MapControllers();
 app.MapHub<Shoofha.WebApi.Hubs.ChatHub>("/hubs/chat");
 app.MapHub<Shoofha.WebApi.Hubs.LiveShoppingHub>("/hubs/liveshopping");

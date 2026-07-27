@@ -35,6 +35,14 @@ namespace Shoofha.Infrastructure.Services
 
         public async Task<AccountResolveResult> ResolveAsync(HttpContext http)
         {
+            // Already resolved earlier in THIS request (the idempotency middleware
+            // resolves before the endpoint runs, so a key can be namespaced under
+            // the same account the action will operate as). The context is
+            // request-scoped and is populated from this request's own claims and
+            // header, so re-running the queries would re-derive the same answer at
+            // the cost of four more round trips.
+            if (_context.IsResolved) return new AccountResolveResult(true);
+
             var userId = http.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
             if (string.IsNullOrEmpty(userId))
                 return new AccountResolveResult(false, StatusCodes.Status401Unauthorized, "UNAUTHORIZED", "غير مصرح");

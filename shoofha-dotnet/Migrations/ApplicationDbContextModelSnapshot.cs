@@ -844,6 +844,18 @@ namespace Shoofha.WebApi.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<string>("ClaimToken")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime>("ClaimedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -863,15 +875,26 @@ namespace Shoofha.WebApi.Migrations
                         .HasColumnType("character varying(64)");
 
                     b.Property<string>("ResponseBody")
-                        .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<int>("StatusCode")
+                    b.Property<bool>("ResponseTruncated")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<int?>("StatusCode")
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ClaimedAt");
+
                     b.HasIndex("CreatedAt");
+
+                    b.HasIndex("Status", "ClaimedAt");
 
                     b.HasIndex("AccountId", "Key", "Endpoint")
                         .IsUnique();

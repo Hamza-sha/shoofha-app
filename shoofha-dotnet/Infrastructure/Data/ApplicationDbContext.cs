@@ -75,12 +75,29 @@ namespace Shoofha.Infrastructure.Data
                 entity.Property(e => e.Key).HasMaxLength(255);
                 entity.Property(e => e.Endpoint).HasMaxLength(200);
                 entity.Property(e => e.RequestHash).HasMaxLength(64);
+                entity.Property(e => e.Status).HasMaxLength(20);
+
+                // The concurrency token is what makes reacquiring a stale claim a
+                // single conditional UPDATE: EF puts the ORIGINAL value in the WHERE
+                // clause, so two instances that both judge a claim stale cannot both
+                // succeed — the loser gets zero rows affected and stands down.
+                entity.Property(e => e.ClaimToken).HasMaxLength(64).IsConcurrencyToken();
 
                 // Scoped per account: two accounts may use the same key string
                 // without colliding, and one account cannot reach another's stored
                 // response by guessing a key.
+                //
+                // This unique index is ALSO the concurrency guarantee. The claim row
+                // is inserted BEFORE the action runs, so two simultaneous requests
+                // carrying the same key both attempt the insert and the database
+                // admits exactly one. That is a storage property, not an application
+                // timing assumption, so it holds across instances and restarts.
                 entity.HasIndex(e => new { e.AccountId, e.Key, e.Endpoint }).IsUnique();
                 entity.HasIndex(e => e.CreatedAt);
+
+                // Retention and stale-claim sweeps both scan on these.
+                entity.HasIndex(e => e.ClaimedAt);
+                entity.HasIndex(e => new { e.Status, e.ClaimedAt });
             });
 
             modelBuilder.Entity<Order>(entity =>
