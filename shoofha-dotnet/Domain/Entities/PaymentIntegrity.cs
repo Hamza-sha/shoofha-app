@@ -32,14 +32,36 @@ namespace Shoofha.Domain.Entities
         /// <summary>Event type, for operational triage only. Never branched on.</summary>
         public string EventType { get; set; } = null!;
 
-        /// <summary>When this deployment claimed the event.</summary>
+        /// <summary>When this deployment claimed the event, or last reacquired it.
+        /// The lease is measured from here.</summary>
         public DateTime ClaimedAt { get; set; } = DateTime.UtcNow;
 
-        /// <summary>Set once the handler finished successfully. A claimed-but-not-
-        /// completed row means processing failed after the claim; the webhook
-        /// returned a non-2xx so Stripe will retry, and the retry is allowed to
-        /// re-run because the handlers themselves are idempotent.</summary>
+        /// <summary>
+        /// Set once the handler finished successfully.
+        ///
+        /// A NULL VALUE HERE IS NOT "PROCESSED". That conflation was the defect: a
+        /// row existing at all was treated as proof the event had been handled, so
+        /// if the process died between claiming an event and finishing it, every
+        /// subsequent Stripe retry matched the orphaned row and was discarded as a
+        /// duplicate. The event was then lost permanently — a paid order never
+        /// marked paid, or a refund never applied — with nothing in the logs saying
+        /// so, because each retry looked like an ordinary duplicate.
+        ///
+        /// Three states are now distinguished, and only the first is terminal:
+        ///   • CompletedAt set                      → processed; acknowledge.
+        ///   • CompletedAt null, lease unexpired    → another delivery is working on
+        ///                                            it; ask Stripe to retry.
+        ///   • CompletedAt null, lease expired      → abandoned; reacquire and process.
+        /// </summary>
         public DateTime? CompletedAt { get; set; }
+
+        /// <summary>
+        /// Changes on every claim and reacquisition, and is configured as a
+        /// concurrency token. Reacquiring an abandoned claim is therefore one
+        /// conditional UPDATE: two instances that both judge the same claim stale
+        /// cannot both win it, because the loser's WHERE clause no longer matches.
+        /// </summary>
+        public string ClaimToken { get; set; } = Guid.NewGuid().ToString("N");
     }
 
     /// <summary>

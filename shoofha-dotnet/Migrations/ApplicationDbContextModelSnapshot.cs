@@ -1208,6 +1208,12 @@ namespace Shoofha.WebApi.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)");
 
+                    b.Property<string>("ClaimToken")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<DateTime>("ClaimedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1222,6 +1228,8 @@ namespace Shoofha.WebApi.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("ClaimedAt");
+
+                    b.HasIndex("CompletedAt");
 
                     b.ToTable("ProcessedWebhookEvents");
                 });

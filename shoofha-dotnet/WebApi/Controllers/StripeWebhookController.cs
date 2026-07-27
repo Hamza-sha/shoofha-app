@@ -94,16 +94,49 @@ namespace Shoofha.WebApi.Controllers
             // once, concurrently, and across instances. The claim below is made in
             // PostgreSQL under a unique key, so exactly one caller can win it —
             // that is a storage guarantee, not an application-timing assumption.
-            var claimed = await TryClaimEventAsync(stripeEvent, HttpContext.RequestAborted);
-            if (!claimed)
+            var claim = await ClaimEventAsync(stripeEvent, HttpContext.RequestAborted);
+
+            switch (claim.Kind)
             {
-                _logger.LogInformation(
-                    "[STRIPE] Duplicate delivery of event {EventId} ignored.", stripeEvent.Id);
-                return Ok();
+                case ClaimKind.AlreadyCompleted:
+                    // Duplicate-safe success. The effect was applied; saying so is
+                    // what stops Stripe retrying forever.
+                    _logger.LogInformation(
+                        "[STRIPE] Duplicate delivery of completed event {EventId} acknowledged.",
+                        stripeEvent.Id);
+                    return Ok();
+
+                case ClaimKind.HeldByAnother:
+                    // Another delivery holds an UNEXPIRED claim and is working on it
+                    // right now. Acknowledging here would be a lie with consequences:
+                    // if that other delivery then fails, it releases its claim and
+                    // nobody retries, because we already told Stripe the event was
+                    // handled. Asking for a retry costs one redelivery and cannot
+                    // lose the event.
+                    _logger.LogInformation(
+                        "[STRIPE] Event {EventId} is being processed by another delivery; asking for a retry.",
+                        stripeEvent.Id);
+                    return StatusCode(409);
+
+                case ClaimKind.Unavailable:
+                    // Could not establish who owns the event. Never guess.
+                    _logger.LogError(
+                        "[STRIPE] Could not claim event {EventId}; asking for a retry.", stripeEvent.Id);
+                    return StatusCode(500);
             }
+
+            var record = claim.Record!;
 
             try
             {
+                // The business change and the completion marker commit TOGETHER
+                // where the provider supports it. Committing them separately leaves
+                // a window in which the order is updated but the event is not
+                // recorded as processed (a retry re-applies it), or the event is
+                // recorded but the order change was rolled back (the effect is lost
+                // and every retry is discarded as a duplicate).
+                await using var tx = await BeginTransactionOrNullAsync(HttpContext.RequestAborted);
+
                 switch (stripeEvent.Type)
                 {
                     case Events.PaymentIntentSucceeded:
@@ -127,16 +160,23 @@ namespace Shoofha.WebApi.Controllers
                         break;
                 }
 
-                await MarkCompletedAsync(stripeEvent.Id);
+                await MarkCompletedAsync(record);
+
+                if (tx != null) await tx.CommitAsync(HttpContext.RequestAborted);
+
+                // Cache AFTER the durable record, never instead of it.
+                await CacheCompletionAsync(stripeEvent.Id);
+
                 return Ok();
             }
             catch (Exception ex)
             {
-                // The claim row is released so Stripe's retry can succeed once the
+                // The claim is released so Stripe's retry can succeed once the
                 // transient cause clears. Leaving a claimed-but-incomplete row in
-                // place would permanently swallow the event: every retry would look
-                // like a duplicate and the effect would never be applied.
-                await ReleaseClaimAsync(stripeEvent.Id);
+                // place used to swallow the event permanently: every retry looked
+                // like a duplicate and the effect was never applied. The lease is
+                // the backstop if even this fails.
+                await ReleaseClaimAsync(record.Id);
 
                 _logger.LogError(ex,
                     "[STRIPE] Processing failed for event {EventId} ({Type}).",
@@ -409,84 +449,188 @@ namespace Shoofha.WebApi.Controllers
         //  Deduplication
         // ─────────────────────────────────────────────────────────────
 
+        internal enum ClaimKind
+        {
+            /// <summary>This delivery owns the event and must process it.</summary>
+            Owned,
+
+            /// <summary>Already processed to completion. Acknowledge.</summary>
+            AlreadyCompleted,
+
+            /// <summary>Another delivery holds an unexpired claim. Ask for a retry.</summary>
+            HeldByAnother,
+
+            /// <summary>Ownership could not be established. Ask for a retry.</summary>
+            Unavailable
+        }
+
+        internal readonly record struct EventClaim(ClaimKind Kind, ProcessedWebhookEvent? Record);
+
         /// <summary>
-        /// Claims an event for processing. Returns false if it was already claimed.
+        /// How long a claim is honoured before the claiming process is presumed dead.
         ///
-        /// WHY THIS MOVED OUT OF REDIS: deduplication used to be a Redis GET/SET,
-        /// which made a CACHE the source of truth for whether money had already
-        /// been applied to an order. Redis here is configured as a cache — it can
-        /// be evicted under memory pressure, flushed, or restarted empty, and the
+        /// A webhook handler is a single short transaction, so anything still
+        /// unfinished after this has not merely been slow. The value is well under
+        /// Stripe's retry schedule, so a crashed delivery is recovered by an ordinary
+        /// retry rather than needing manual intervention.
+        /// </summary>
+        private TimeSpan ClaimLease
+        {
+            get
+            {
+                var configured = _config.GetValue<double?>("Stripe:WebhookClaimLeaseSeconds");
+                return TimeSpan.FromSeconds(configured is > 0 ? configured.Value : 300);
+            }
+        }
+
+        /// <summary>
+        /// Establishes who processes an event.
+        ///
+        /// WHY THIS IS NOT IN REDIS: deduplication used to be a Redis GET/SET, which
+        /// made a CACHE the source of truth for whether money had already been
+        /// applied to an order. Redis here is configured as a cache — it can be
+        /// evicted under memory pressure, flushed, or restarted empty, and the
         /// compose file does not guarantee a shared instance across replicas. Every
         /// one of those turns "already processed" into "never seen", and Stripe
         /// retries aggressively. A re-delivered `charge.refunded` would refund the
-        /// order twice.
+        /// order twice. The INSERT below is the guarantee: the event id is the
+        /// primary key, so two concurrent deliveries both attempt it and the database
+        /// admits exactly one.
         ///
-        /// The INSERT below is the guarantee: the event id is the primary key, so
-        /// two concurrent deliveries both attempt it and the database admits
-        /// exactly one. The loser gets a unique-violation and is a duplicate by
-        /// definition. That holds across instances and across restarts, which is
-        /// what a cache could never promise.
+        /// WHY THE ROW'S EXISTENCE IS NOT ENOUGH. The previous version treated any
+        /// existing row as "already processed". A row is written BEFORE processing,
+        /// so a process that died after claiming and before finishing left a row that
+        /// said "handled" about work that had never happened. Every Stripe retry then
+        /// matched it and was discarded as a duplicate — the event was lost forever,
+        /// silently, and the more reliably Stripe retried the more thoroughly it was
+        /// suppressed.
         ///
-        /// Redis is kept ONLY as a fast negative path: a hit avoids a round trip, a
-        /// miss costs one indexed lookup. It can no longer cause a double-apply,
-        /// because it is never the thing that decides.
+        /// Completion is now what marks an event handled, and an incomplete claim is
+        /// bounded by a lease. Past the lease the claim is reacquired under a
+        /// concurrency token, so exactly one of several instances that all judge it
+        /// stale takes it.
         /// </summary>
-        private async Task<bool> TryClaimEventAsync(Event stripeEvent, CancellationToken cancellationToken)
+        private async Task<EventClaim> ClaimEventAsync(
+            Event stripeEvent, CancellationToken cancellationToken)
         {
-            // Optional cache fast path. Only ever used to say "definitely seen" —
-            // never to say "definitely new".
+            // Optional cache fast path. It is written only AFTER completion, so a hit
+            // means "definitely completed". It is never used to say "definitely new".
             var cached = await _cache.GetAsync<string>(EventKey(stripeEvent.Id));
-            if (!string.IsNullOrEmpty(cached)) return false;
+            if (!string.IsNullOrEmpty(cached))
+                return new EventClaim(ClaimKind.AlreadyCompleted, null);
 
-            // Durable pre-check. This is the ordinary path for a redelivery, and it
-            // keeps the common case off exception-driven control flow. It is NOT
-            // the guarantee — two callers can both pass this check — which is why
-            // the insert below still has to be able to lose.
-            var existing = await _db.ProcessedWebhookEvents
-                .AsNoTracking()
-                .AnyAsync(e => e.Id == stripeEvent.Id, cancellationToken);
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                var existing = await _db.ProcessedWebhookEvents
+                    .FirstOrDefaultAsync(e => e.Id == stripeEvent.Id, cancellationToken);
 
-            if (existing) return false;
+                if (existing == null)
+                {
+                    var inserted = await TryInsertClaimAsync(stripeEvent, cancellationToken);
+                    if (inserted != null) return new EventClaim(ClaimKind.Owned, inserted);
+
+                    continue;   // lost the insert race — re-read and re-decide
+                }
+
+                if (existing.CompletedAt != null)
+                    return new EventClaim(ClaimKind.AlreadyCompleted, existing);
+
+                if (DateTime.UtcNow - existing.ClaimedAt < ClaimLease)
+                    return new EventClaim(ClaimKind.HeldByAnother, existing);
+
+                var reacquired = await TryReacquireAsync(existing, cancellationToken);
+                if (reacquired != null)
+                {
+                    _logger.LogWarning(
+                        "[STRIPE] Reacquired an abandoned claim on event {EventId}; reprocessing.",
+                        stripeEvent.Id);
+                    return new EventClaim(ClaimKind.Owned, reacquired);
+                }
+
+                _db.ChangeTracker.Clear();
+            }
+
+            return new EventClaim(ClaimKind.Unavailable, null);
+        }
+
+        private async Task<ProcessedWebhookEvent?> TryInsertClaimAsync(
+            Event stripeEvent, CancellationToken cancellationToken)
+        {
+            var record = new ProcessedWebhookEvent
+            {
+                Id = stripeEvent.Id,
+                EventType = stripeEvent.Type ?? "unknown",
+                ClaimedAt = DateTime.UtcNow
+            };
 
             try
             {
-                _db.ProcessedWebhookEvents.Add(new ProcessedWebhookEvent
-                {
-                    Id = stripeEvent.Id,
-                    EventType = stripeEvent.Type ?? "unknown",
-                    ClaimedAt = DateTime.UtcNow
-                });
-
+                _db.ProcessedWebhookEvents.Add(record);
                 await _db.SaveChangesAsync(cancellationToken);
-                return true;
+                return record;
             }
             catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException)
             {
                 // Lost the race: another delivery (or another instance) claimed this
-                // event between the check and the insert. The database rejected the
+                // event between the read and the insert. The database rejected the
                 // duplicate key — that rejection, not our timing, is the guarantee.
-                //
-                // Detach so the failed insert does not poison the change tracker for
-                // the rest of the request.
-                foreach (var entry in _db.ChangeTracker.Entries<ProcessedWebhookEvent>().ToList())
-                    entry.State = EntityState.Detached;
-
-                return false;
+                Detach();
+                return null;
             }
         }
 
-        private async Task MarkCompletedAsync(string eventId)
+        /// <summary>
+        /// Takes over an abandoned claim with one conditional UPDATE.
+        ///
+        /// <c>ClaimToken</c> is a concurrency token, so EF puts the value that was
+        /// read into the WHERE clause. Several instances may all decide the claim is
+        /// stale; exactly one UPDATE matches a row and the rest stand down. Without
+        /// this, "recover stale claims" would itself become a way to process one
+        /// event twice.
+        /// </summary>
+        private async Task<ProcessedWebhookEvent?> TryReacquireAsync(
+            ProcessedWebhookEvent existing, CancellationToken cancellationToken)
         {
-            var row = await _db.ProcessedWebhookEvents.FirstOrDefaultAsync(e => e.Id == eventId);
-            if (row != null)
-            {
-                row.CompletedAt = DateTime.UtcNow;
-                await _db.SaveChangesAsync();
-            }
+            existing.ClaimToken = Guid.NewGuid().ToString("N");
+            existing.ClaimedAt = DateTime.UtcNow;
+            existing.CompletedAt = null;
 
-            // Cache AFTER the durable record, never instead of it. 30 days
-            // comfortably exceeds Stripe's retry window.
-            await _cache.SetAsync(EventKey(eventId), "1", TimeSpan.FromDays(30));
+            try
+            {
+                await _db.SaveChangesAsync(cancellationToken);
+                return existing;
+            }
+            catch (Exception ex) when (ex is DbUpdateConcurrencyException or DbUpdateException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>Marks the event handled. Called INSIDE the business transaction,
+        /// so "the order changed" and "the event was processed" become true at the
+        /// same instant or not at all.</summary>
+        private async Task MarkCompletedAsync(ProcessedWebhookEvent record)
+        {
+            record.CompletedAt = DateTime.UtcNow;
+            record.ClaimToken = Guid.NewGuid().ToString("N");
+            await _db.SaveChangesAsync(HttpContext.RequestAborted);
+        }
+
+        /// <summary>Records completion in the cache AFTER the durable write has
+        /// committed. 30 days comfortably exceeds Stripe's retry window.</summary>
+        private async Task CacheCompletionAsync(string eventId)
+        {
+            try
+            {
+                await _cache.SetAsync(EventKey(eventId), "1", TimeSpan.FromDays(30));
+            }
+            catch (Exception ex)
+            {
+                // The cache is an optimisation, not the record. A failure here must
+                // never turn a processed event into a failed delivery.
+                _logger.LogWarning(ex,
+                    "[STRIPE] Could not cache completion for event {EventId}.", eventId);
+            }
         }
 
         /// <summary>Drops the claim after a failed handler so a Stripe retry is not
@@ -495,7 +639,14 @@ namespace Shoofha.WebApi.Controllers
         {
             try
             {
-                var row = await _db.ProcessedWebhookEvents.FirstOrDefaultAsync(e => e.Id == eventId);
+                // The failed handler may have left modified entities tracked; the
+                // transaction that would have written them has rolled back. Clearing
+                // first stops the release from re-attempting that half-finished work.
+                _db.ChangeTracker.Clear();
+
+                var row = await _db.ProcessedWebhookEvents
+                    .FirstOrDefaultAsync(e => e.Id == eventId);
+
                 if (row != null && row.CompletedAt == null)
                 {
                     _db.ProcessedWebhookEvents.Remove(row);
@@ -504,11 +655,40 @@ namespace Shoofha.WebApi.Controllers
             }
             catch (Exception ex)
             {
-                // Best effort. If this fails the event is stuck as claimed, which
-                // is visible in the table — recorded rather than hidden.
+                // Best effort, and no longer permanent: the lease expires an
+                // unreleased claim, so the worst case is a delayed retry rather than
+                // a lost event. Recorded rather than hidden.
                 _logger.LogError(ex,
-                    "[STRIPE] Could not release claim for event {EventId}; it may need manual clearing.",
+                    "[STRIPE] Could not release claim for event {EventId}; the lease will expire it.",
                     eventId);
+            }
+        }
+
+        private void Detach()
+        {
+            foreach (var entry in _db.ChangeTracker.Entries<ProcessedWebhookEvent>().ToList())
+                entry.State = EntityState.Detached;
+        }
+
+        /// <summary>
+        /// Starts a transaction where the provider supports one.
+        ///
+        /// Returns null under the in-memory provider rather than failing: the unit
+        /// tests exercise the decision logic and are single-threaded, while
+        /// PostgreSQL — where this actually runs — always yields a real transaction.
+        /// Swallowing the difference here keeps the production path honest instead of
+        /// weakening it to match a test double.
+        /// </summary>
+        private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?>
+            BeginTransactionOrNullAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await _db.Database.BeginTransactionAsync(cancellationToken);
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
             }
         }
 

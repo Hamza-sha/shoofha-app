@@ -65,7 +65,16 @@ namespace Shoofha.Infrastructure.Data
                 entity.HasKey(e => e.Id);
                 entity.Property(e => e.Id).HasMaxLength(255);
                 entity.Property(e => e.EventType).HasMaxLength(100);
+
+                // Reacquiring an abandoned claim is a conditional UPDATE guarded by
+                // this token, so two instances that both judge a claim stale cannot
+                // both process the event.
+                entity.Property(e => e.ClaimToken).HasMaxLength(64).IsConcurrencyToken();
+
                 entity.HasIndex(e => e.ClaimedAt);
+
+                // Stale-claim sweeps and retention both filter on completion.
+                entity.HasIndex(e => e.CompletedAt);
             });
 
             modelBuilder.Entity<IdempotencyRecord>(entity =>
