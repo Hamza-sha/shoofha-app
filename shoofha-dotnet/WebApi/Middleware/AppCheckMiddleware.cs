@@ -105,17 +105,48 @@ namespace Shoofha.WebApi.Middleware
             await WriteRejectionAsync(context);
         }
 
+        /// <summary>
+        /// Segment-safe exemption matching.
+        ///
+        /// WHAT WAS WRONG: this used a raw `string.StartsWith`, so the `/api/v1/auth`
+        /// exemption also exempted `/api/v1/authx`, `/api/v1/authorize`, and any
+        /// future route that merely began with those characters. Every exempt prefix
+        /// therefore silently claimed a whole namespace of sibling routes. An
+        /// attacker does not even need to find such a route today — the next person
+        /// to add `/api/v1/uploads` under a `/api/v1/upload` exemption creates the
+        /// hole by accident.
+        ///
+        /// <see cref="PathString.StartsWithSegments"/> matches on path SEGMENT
+        /// boundaries: `/api/v1/auth` matches `/api/v1/auth` and `/api/v1/auth/login`
+        /// but never `/api/v1/authx`.
+        ///
+        /// An empty path is treated as exempt, unchanged: there is no route to
+        /// protect and the request will 404 regardless.
+        /// </summary>
         private bool IsExempt(PathString path)
         {
-            var value = path.Value;
-            if (string.IsNullOrEmpty(value)) return true;
+            if (!path.HasValue || string.IsNullOrEmpty(path.Value)) return true;
 
             foreach (var prefix in _options.ExemptPathPrefixes)
             {
-                if (value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                if (string.IsNullOrWhiteSpace(prefix)) continue;
+
+                if (path.StartsWithSegments(
+                        new PathString(Normalize(prefix)), StringComparison.OrdinalIgnoreCase))
                     return true;
             }
             return false;
+        }
+
+        /// <summary>PathString requires a leading slash and rejects a trailing one
+        /// as a segment boundary; normalising here means a configured value like
+        /// "api/v1/auth/" cannot silently stop matching.</summary>
+        private static string Normalize(string prefix)
+        {
+            var value = prefix.Trim();
+            if (!value.StartsWith('/')) value = "/" + value;
+            if (value.Length > 1 && value.EndsWith('/')) value = value.TrimEnd('/');
+            return value;
         }
 
         private static async Task WriteRejectionAsync(HttpContext context)

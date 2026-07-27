@@ -39,14 +39,29 @@ namespace Shoofha.Tests
         private sealed class LocalKeyProvider : IAppCheckKeyProvider
         {
             private readonly SecurityKey[] _keys;
+
+            /// <summary>How many times an unknown kid forced a refresh — the
+            /// rate-limited path.</summary>
+            public int ForcedRefreshes;
+
             public LocalKeyProvider(params SecurityKey[] keys) => _keys = keys;
+
             public Task<IEnumerable<SecurityKey>> GetSigningKeysAsync(CancellationToken ct) =>
                 Task.FromResult<IEnumerable<SecurityKey>>(_keys);
+
+            public Task<IEnumerable<SecurityKey>> RefreshForUnknownKeyAsync(string? keyId, CancellationToken ct)
+            {
+                ForcedRefreshes++;
+                return Task.FromResult<IEnumerable<SecurityKey>>(_keys);
+            }
         }
 
         private sealed class NoKeyProvider : IAppCheckKeyProvider
         {
             public Task<IEnumerable<SecurityKey>> GetSigningKeysAsync(CancellationToken ct) =>
+                Task.FromResult<IEnumerable<SecurityKey>>(Array.Empty<SecurityKey>());
+
+            public Task<IEnumerable<SecurityKey>> RefreshForUnknownKeyAsync(string? keyId, CancellationToken ct) =>
                 Task.FromResult<IEnumerable<SecurityKey>>(Array.Empty<SecurityKey>());
         }
 

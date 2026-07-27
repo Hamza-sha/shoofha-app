@@ -51,6 +51,18 @@ namespace Shoofha.Infrastructure.Services
         public int JwksCacheMinutes { get; set; } = 60;
 
         /// <summary>
+        /// Minimum gap between FORCED refreshes triggered by an unknown `kid`.
+        ///
+        /// An unknown kid is attacker-controllable — anyone can mint a JWT with
+        /// `kid: "whatever"` — so this is a rate limit, not a tuning knob. Without
+        /// it, a stream of junk tokens would turn this service into a request
+        /// amplifier against Google's JWKS endpoint. 60 seconds picks up a real key
+        /// rotation promptly (versus waiting up to an hour for the cache) while
+        /// capping the outbound rate at one fetch per minute regardless of load.
+        /// </summary>
+        public int ForcedRefreshIntervalSeconds { get; set; } = 60;
+
+        /// <summary>
         /// Reject a token that has already been seen. Approximate replay
         /// protection — see FirebaseAppCheckTokenVerifier for exactly what this
         /// does and does not guarantee.
@@ -85,6 +97,11 @@ namespace Shoofha.Infrastructure.Services
 
         public TimeSpan ClockSkew => TimeSpan.FromSeconds(Math.Max(0, ClockSkewSeconds));
         public TimeSpan JwksCacheDuration => TimeSpan.FromMinutes(Math.Max(1, JwksCacheMinutes));
+
+        /// <summary>Floored at 1 second: a configured 0 would disable the rate limit
+        /// entirely, which is the one value that must not be reachable.</summary>
+        public TimeSpan ForcedRefreshInterval =>
+            TimeSpan.FromSeconds(Math.Max(1, ForcedRefreshIntervalSeconds));
 
         public string ExpectedAudience => $"projects/{ProjectNumber}";
         public string ExpectedIssuer => $"https://firebaseappcheck.googleapis.com/{ProjectNumber}";

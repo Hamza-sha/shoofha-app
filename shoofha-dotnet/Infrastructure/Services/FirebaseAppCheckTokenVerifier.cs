@@ -18,6 +18,25 @@ namespace Shoofha.Infrastructure.Services
     public interface IAppCheckKeyProvider
     {
         Task<IEnumerable<SecurityKey>> GetSigningKeysAsync(CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Forces a JWKS refetch, ignoring the cache TTL, when a token presents a
+        /// `kid` the cached set does not contain.
+        ///
+        /// WHY THIS IS NEEDED: Google rotates App Check signing keys. Between a
+        /// rotation and the cache expiring — up to 60 minutes by default — every
+        /// token signed with the new key fails verification against a stale key
+        /// set. In monitor mode that is an hour of false alarms; with enforcement
+        /// on it is an hour of locked-out clients. Waiting for a TTL to expire is
+        /// the wrong response to "we have positive evidence the cache is stale".
+        ///
+        /// MUST BE RATE-LIMITED BY THE IMPLEMENTATION. An unknown kid is
+        /// attacker-controllable: anyone can mint an unsigned JWT with
+        /// `kid: "whatever"`. Refetching unconditionally would turn that into an
+        /// amplified request flood against Google's JWKS endpoint, sourced from us.
+        /// </summary>
+        Task<IEnumerable<SecurityKey>> RefreshForUnknownKeyAsync(
+            string? keyId, CancellationToken cancellationToken);
     }
 
     /// <summary>
@@ -37,8 +56,27 @@ namespace Shoofha.Infrastructure.Services
         private readonly ILogger<FirebaseAppCheckKeyProvider> _logger;
 
         private readonly SemaphoreSlim _refreshLock = new(1, 1);
-        private IEnumerable<SecurityKey>? _cachedKeys;
-        private DateTimeOffset _cachedAt = DateTimeOffset.MinValue;
+
+        /// <summary>
+        /// The key set and the time it was fetched, as ONE immutable value.
+        ///
+        /// WHY A SNAPSHOT AND NOT TWO FIELDS: `_cachedKeys` and `_cachedAt` were
+        /// separate mutable fields read without synchronisation. A reader could
+        /// observe a newly assigned key set alongside the OLD timestamp (or the
+        /// reverse), because the two writes are independent and unordered as seen
+        /// from another thread. The consequences run both ways — treating a fresh
+        /// set as expired, or a stale set as fresh — and a torn read of a non-volatile
+        /// reference has no guarantee of visibility at all. Publishing a single
+        /// reference makes the pair atomic by construction: a reader sees either
+        /// the whole old snapshot or the whole new one.
+        /// </summary>
+        private sealed record KeySnapshot(IReadOnlyList<SecurityKey> Keys, DateTimeOffset FetchedAt);
+
+        private volatile KeySnapshot? _snapshot;
+
+        /// <summary>When a forced (unknown-kid) refresh was last permitted. Read and
+        /// written only under <see cref="_refreshLock"/>.</summary>
+        private DateTimeOffset _lastForcedRefresh = DateTimeOffset.MinValue;
 
         public FirebaseAppCheckKeyProvider(
             IHttpClientFactory httpClientFactory,
@@ -52,37 +90,84 @@ namespace Shoofha.Infrastructure.Services
 
         public async Task<IEnumerable<SecurityKey>> GetSigningKeysAsync(CancellationToken cancellationToken)
         {
-            if (_cachedKeys != null &&
-                DateTimeOffset.UtcNow - _cachedAt < _options.JwksCacheDuration)
-            {
-                return _cachedKeys;
-            }
+            var current = _snapshot;
+            if (IsFresh(current)) return current!.Keys;
 
+            return await RefreshAsync(force: false, cancellationToken);
+        }
+
+        public async Task<IEnumerable<SecurityKey>> RefreshForUnknownKeyAsync(
+            string? keyId, CancellationToken cancellationToken)
+        {
+            var current = _snapshot;
+
+            // Already have this kid — nothing to do. This is also the cheap
+            // rejection for a replayed unknown-kid probe once the real rotation has
+            // been picked up.
+            if (current != null && ContainsKey(current.Keys, keyId))
+                return current.Keys;
+
+            return await RefreshAsync(force: true, cancellationToken);
+        }
+
+        private bool IsFresh(KeySnapshot? snapshot) =>
+            snapshot != null &&
+            DateTimeOffset.UtcNow - snapshot.FetchedAt < _options.JwksCacheDuration;
+
+        private static bool ContainsKey(IReadOnlyList<SecurityKey> keys, string? keyId)
+        {
+            if (string.IsNullOrEmpty(keyId)) return false;
+            foreach (var key in keys)
+                if (string.Equals(key.KeyId, keyId, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        private async Task<IEnumerable<SecurityKey>> RefreshAsync(
+            bool force, CancellationToken cancellationToken)
+        {
             await _refreshLock.WaitAsync(cancellationToken);
             try
             {
                 // Re-check: another caller may have refreshed while we waited.
-                if (_cachedKeys != null &&
-                    DateTimeOffset.UtcNow - _cachedAt < _options.JwksCacheDuration)
+                var current = _snapshot;
+                if (!force && IsFresh(current)) return current!.Keys;
+
+                if (force)
                 {
-                    return _cachedKeys;
+                    // RATE LIMIT. An unknown kid is attacker-controllable — anyone
+                    // can mint a JWT with `kid: "whatever"` — so an unconditional
+                    // refetch would let a stream of junk tokens turn this service
+                    // into an amplifier against Google's JWKS endpoint. One forced
+                    // refresh per interval is enough to pick up a real rotation
+                    // promptly while capping the outbound rate at a constant.
+                    var since = DateTimeOffset.UtcNow - _lastForcedRefresh;
+                    if (since < _options.ForcedRefreshInterval)
+                    {
+                        _logger.LogDebug(
+                            "App Check forced JWKS refresh suppressed (last was {Seconds:F0}s ago).",
+                            since.TotalSeconds);
+                        return current?.Keys ?? (IReadOnlyList<SecurityKey>)Array.Empty<SecurityKey>();
+                    }
+
+                    _lastForcedRefresh = DateTimeOffset.UtcNow;
                 }
 
                 var client = _httpClientFactory.CreateClient("appcheck-jwks");
                 var json = await client.GetStringAsync(_options.JwksUri, cancellationToken);
-                var keys = new JsonWebKeySet(json).GetSigningKeys();
+                var keys = new JsonWebKeySet(json).GetSigningKeys().ToList();
 
-                _cachedKeys = keys;
-                _cachedAt = DateTimeOffset.UtcNow;
+                // Published as one reference — see KeySnapshot.
+                _snapshot = new KeySnapshot(keys, DateTimeOffset.UtcNow);
                 return keys;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                if (_cachedKeys != null)
+                var fallback = _snapshot;
+                if (fallback != null)
                 {
                     _logger.LogWarning(ex,
                         "App Check JWKS refresh failed; continuing with the cached key set.");
-                    return _cachedKeys;
+                    return fallback.Keys;
                 }
 
                 _logger.LogError(ex, "App Check JWKS fetch failed and no cached key set exists.");
@@ -147,6 +232,23 @@ namespace Shoofha.Infrastructure.Services
                 return AppCheckResult.Fail(AppCheckFailure.Malformed);
 
             var keys = await _keyProvider.GetSigningKeysAsync(cancellationToken);
+
+            // ── Key rotation ──────────────────────────────────────────────
+            // If the token names a `kid` the cached set does not hold, Google has
+            // very likely rotated. Refetch NOW rather than waiting out the cache
+            // TTL, during which every genuine token would fail. The provider
+            // rate-limits this, because an unknown kid is attacker-controllable.
+            //
+            // Reading the header is safe here: CanReadToken already succeeded, and
+            // nothing from the header is TRUSTED — it only selects which verified
+            // key set to attempt validation against. The signature check below is
+            // unchanged and remains the only thing that decides validity.
+            var keyId = TryReadKeyId(token);
+            if (keyId != null && !keys.Any(k => string.Equals(k.KeyId, keyId, StringComparison.Ordinal)))
+            {
+                keys = await _keyProvider.RefreshForUnknownKeyAsync(keyId, cancellationToken);
+            }
+
             if (!keys.Any())
                 return AppCheckResult.Fail(AppCheckFailure.InvalidSignature);
 
@@ -205,6 +307,27 @@ namespace Shoofha.Infrastructure.Services
             }
 
             return AppCheckResult.Success(appId);
+        }
+
+        /// <summary>
+        /// Reads the `kid` header without validating anything.
+        ///
+        /// Returns null on any problem rather than throwing: this value is only a
+        /// HINT about which key set to fetch. It never influences whether the token
+        /// is accepted — that remains entirely the signature check under pinned
+        /// RS256 — so a malformed or hostile header can at worst cause a
+        /// rate-limited JWKS refresh.
+        /// </summary>
+        private static string? TryReadKeyId(string token)
+        {
+            try
+            {
+                return Handler.ReadJwtToken(token).Header?.Kid;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         /// <summary>
