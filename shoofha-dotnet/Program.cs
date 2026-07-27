@@ -126,6 +126,7 @@ builder.Services.Configure<Shoofha.Infrastructure.Feed.TrendingOptions>(
 builder.Services.AddSingleton<ITrendingBackend, RedisTrendingBackend>();
 builder.Services.AddSingleton<ITrendingVelocityService, Shoofha.Infrastructure.Feed.TrendingVelocityService>();
 builder.Services.AddScoped<Shoofha.Infrastructure.Jobs.FeedDataRetentionJob>();
+builder.Services.AddScoped<Shoofha.Infrastructure.Jobs.PaymentIntegrityRetentionJob>();
 builder.Services.AddHttpClient();
 builder.Services.AddSignalR();
 
@@ -383,6 +384,14 @@ try
 {
     RecurringJob.AddOrUpdate<Shoofha.Infrastructure.Jobs.FeedDataRetentionJob>(
         "feed-data-retention", job => job.RunScheduledAsync(), "0 4 * * *");
+
+    // IdempotencyRecords and ProcessedWebhookEvents both grow without bound, and
+    // the first grows with verbatim copies of order-creation responses — buyer
+    // name, phone snapshot, delivery address, order contents. The request body was
+    // reduced to a hash for exactly that reason; retaining the response forever put
+    // the same data back by another route.
+    RecurringJob.AddOrUpdate<Shoofha.Infrastructure.Jobs.PaymentIntegrityRetentionJob>(
+        "payment-integrity-retention", job => job.RunScheduledAsync(), "30 4 * * *");
 }
 catch (Exception ex)
 {
