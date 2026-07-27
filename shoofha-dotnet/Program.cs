@@ -66,6 +66,10 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(sp =>
 builder.Services.AddScoped<IRedisCacheService, RedisCacheService>();
 builder.Services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
 builder.Services.AddScoped<IStorageService, CloudflareR2StorageService>();
+// Push is UNIMPLEMENTED: the registered token provider cannot mint a token, so
+// every send returns PushStatus.NotConfigured. Replacing this single registration
+// with a workload-identity or mounted-key provider is what makes push operational.
+builder.Services.AddSingleton<IFcmAccessTokenProvider, UnconfiguredFcmAccessTokenProvider>();
 builder.Services.AddScoped<INotificationService, FirebaseNotificationService>();
 builder.Services.AddScoped<IStockCompensationService, StockCompensationService>();
 builder.Services.AddScoped<IPresenceService, PresenceService>();
