@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
@@ -77,7 +78,8 @@ namespace Shoofha.Tests
         }
 
         public static async Task<RelationalApiHost> StartAsync(
-            Action<IServiceCollection>? configureServices = null)
+            Action<IServiceCollection>? configureServices = null,
+            IDictionary<string, string?>? settings = null)
         {
             // A FILE-backed SQLite database, not `:memory:`. Several connections are
             // opened concurrently by the concurrency tests, and each `:memory:`
@@ -113,6 +115,10 @@ namespace Shoofha.Tests
                 .ConfigureWebHost(web =>
                 {
                     web.UseTestServer();
+
+                    web.ConfigureAppConfiguration(config =>
+                        config.AddInMemoryCollection(
+                            settings ?? new Dictionary<string, string?>()));
 
                     web.ConfigureServices(services =>
                     {
@@ -360,6 +366,20 @@ namespace Shoofha.Tests
             _state.BoundStoreIds.Enqueue(req?.StoreId);
             var id = _state.NextId();
             await _state.Gate.WaitAsync(TimeSpan.FromSeconds(20));
+            return StatusCode(201, new { id, store_id = req?.StoreId });
+        }
+
+        /// <summary>Waits on the gate but honours <c>RequestAborted</c>, so a client
+        /// disconnect really does abandon the action mid-flight.</summary>
+        [Authorize]
+        [RequireAccountContext]
+        [Idempotent]
+        [HttpPost("orders/cancellable")]
+        public async Task<IActionResult> CreateCancellable([FromBody] ProbeRequestDto req)
+        {
+            _state.BoundStoreIds.Enqueue(req?.StoreId);
+            var id = _state.NextId();
+            await _state.Gate.WaitAsync(TimeSpan.FromSeconds(20), HttpContext.RequestAborted);
             return StatusCode(201, new { id, store_id = req?.StoreId });
         }
 

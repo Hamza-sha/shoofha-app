@@ -135,56 +135,390 @@ namespace Shoofha.WebApi.Middleware
             // delegate runs, and rewound before it is handed on.
             var requestHash = await ComputeRequestHashAsync(http, accountId, endpoint);
 
-            var db = http.RequestServices.GetRequiredService<ApplicationDbContext>();
+            var options = IdempotencyOptions.From(http.RequestServices);
 
-            var existing = await db.IdempotencyRecords
-                .AsNoTracking()
-                .FirstOrDefaultAsync(r =>
-                    r.AccountId == accountId &&
-                    r.Key == key &&
-                    r.Endpoint == endpoint,
-                    http.RequestAborted);
+            // A SEPARATE scope, and therefore a separate DbContext and connection.
+            //
+            // Three things require it. The claim must COMMIT BEFORE the action runs,
+            // or a concurrent request cannot see it — sharing the controller's
+            // context would put the claim inside the controller's own transaction,
+            // invisible until that transaction commits and gone if it rolls back.
+            // The bookkeeping must not flush the controller's half-built entity
+            // graph. And the completion write must still work after the action has
+            // left the controller's change tracker in an unknown state.
+            using var scope = http.RequestServices
+                .GetRequiredService<IServiceScopeFactory>().CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
 
-            if (existing != null)
+            var claim = await AcquireAsync(
+                http, db, logger, options, accountId, key!, endpoint, requestHash);
+
+            switch (claim.Kind)
             {
-                await ReplayOrRejectAsync(http, logger, existing, requestHash, endpoint);
+                case ClaimKind.Rejected:
+                    return;                     // the refusal is already written
+
+                case ClaimKind.Replay:
+                    await ReplayAsync(http, logger, claim.Record!, endpoint);
+                    return;
+            }
+
+            // We hold the claim. Exactly one caller reaches this line for a given
+            // (account, key, endpoint) — the unique index decided that, not timing.
+            CapturedResponse captured;
+            try
+            {
+                captured = await ExecuteAndCaptureAsync(http);
+            }
+            catch
+            {
+                // RETRY POLICY, part 1: an action that threw leaves no completed
+                // result, so the claim is released and a retry is allowed to try
+                // again. Holding it would convert one transient failure into a
+                // permanent refusal for that key.
+                await ReleaseAsync(db, logger, claim.Record!, endpoint);
+                throw;
+            }
+
+            // RETRY POLICY, part 2: only SUCCESSFUL results are pinned. Storing a
+            // failure would tie the caller to it — a retry after a transient 500
+            // would replay the 500 forever instead of being allowed to succeed.
+            if (captured.StatusCode is < 200 or >= 300)
+            {
+                await ReleaseAsync(db, logger, claim.Record!, endpoint);
                 return;
             }
 
-            var captured = await ExecuteAndCaptureAsync(http);
+            await CompleteAsync(db, logger, claim.Record!, endpoint, captured);
+        }
 
-            // Only SUCCESSFUL results are recorded. Storing a failure would pin the
-            // caller to it: a retry after a transient 500 would replay the 500
-            // forever instead of being allowed to succeed.
-            if (captured.StatusCode is < 200 or >= 300) return;
+        // ─────────────────────────────────────────────────────────────
+        //  Claim protocol
+        // ─────────────────────────────────────────────────────────────
 
-            await RecordAsync(db, logger, accountId, key!, endpoint, requestHash, captured);
+        private enum ClaimKind
+        {
+            /// <summary>This request owns the claim and must execute the action.</summary>
+            Owned,
+
+            /// <summary>A completed record exists; replay it.</summary>
+            Replay,
+
+            /// <summary>A refusal has already been written to the response.</summary>
+            Rejected
+        }
+
+        private readonly record struct ClaimOutcome(ClaimKind Kind, IdempotencyRecord? Record);
+
+        /// <summary>
+        /// Establishes who executes the action, BEFORE anyone does.
+        ///
+        /// WHAT WAS WRONG. The previous design ran the action first and recorded the
+        /// result afterwards. Two requests carrying the same key that arrived while
+        /// neither had finished both found "no record", both executed, and both
+        /// created an order and decremented stock. The record then deduplicated
+        /// nothing that mattered — it only helped the retry that arrived after the
+        /// first had completed, which is the easy case.
+        ///
+        /// The claim row closes that window. It is INSERTED before the action runs,
+        /// under the unique index on (AccountId, Key, Endpoint), so the database —
+        /// not application timing — admits exactly one writer. The loser never
+        /// reaches the action, so it cannot create a second order, a second stock
+        /// decrement or a second PaymentIntent.
+        ///
+        /// The loser's options are deliberately ordered:
+        ///
+        ///  * DIFFERENT PAYLOAD → 409 immediately. It must never wait for, or reuse,
+        ///    a response produced for a different request.
+        ///  * COMPLETED → replay the stored response.
+        ///  * ACTIVE CLAIM → wait a bounded time for the winner to finish, then
+        ///    replay; if it does not finish in time, a typed retryable 409 with
+        ///    Retry-After, never a guess.
+        ///  * STALE CLAIM (the claiming process died) → reacquire atomically. The
+        ///    claim token is a concurrency token, so of two instances that both judge
+        ///    a claim stale, exactly one UPDATE matches and the other stands down.
+        /// </summary>
+        private static async Task<ClaimOutcome> AcquireAsync(
+            HttpContext http,
+            ApplicationDbContext db,
+            ILogger logger,
+            IdempotencyOptions options,
+            string accountId,
+            string key,
+            string endpoint,
+            string requestHash)
+        {
+            // Bounded: every iteration is caused by another instance winning a race,
+            // so the loop cannot spin without someone making progress.
+            for (var attempt = 0; attempt < 5; attempt++)
+            {
+                var existing = await db.IdempotencyRecords
+                    .FirstOrDefaultAsync(r =>
+                        r.AccountId == accountId &&
+                        r.Key == key &&
+                        r.Endpoint == endpoint,
+                        http.RequestAborted);
+
+                if (existing == null)
+                {
+                    var claimed = await TryInsertClaimAsync(
+                        db, accountId, key, endpoint, requestHash, http.RequestAborted);
+
+                    if (claimed != null) return new ClaimOutcome(ClaimKind.Owned, claimed);
+
+                    continue;   // lost the insert race — re-read and re-decide
+                }
+
+                if (!string.Equals(existing.RequestHash, requestHash, StringComparison.Ordinal))
+                {
+                    // Checked FIRST, before completion and before waiting. Replaying
+                    // a stored response here would report success for an order that
+                    // was never created, and waiting would block on work that has
+                    // nothing to do with this request.
+                    logger.LogWarning(
+                        "[IDEMPOTENCY] Key reused with a different payload on {Endpoint}.", endpoint);
+
+                    await WriteErrorAsync(http, StatusCodes.Status409Conflict,
+                        "IDEMPOTENCY_KEY_REUSED", "تم استخدام مفتاح العملية لطلب مختلف");
+
+                    return new ClaimOutcome(ClaimKind.Rejected, null);
+                }
+
+                if (existing.Status == IdempotencyStatus.Completed)
+                    return new ClaimOutcome(ClaimKind.Replay, existing);
+
+                var age = DateTime.UtcNow - existing.ClaimedAt;
+
+                if (age < options.ClaimLease)
+                {
+                    var settled = await WaitForCompletionAsync(
+                        http, db, options, accountId, key, endpoint);
+
+                    if (settled != null)
+                        return new ClaimOutcome(ClaimKind.Replay, settled);
+
+                    // Either the claim was released (the winner failed) or it is
+                    // still running. Re-read once: a released claim means this
+                    // request may now take it.
+                    var recheck = await db.IdempotencyRecords.AsNoTracking()
+                        .FirstOrDefaultAsync(r =>
+                            r.AccountId == accountId && r.Key == key && r.Endpoint == endpoint,
+                            http.RequestAborted);
+
+                    if (recheck == null)
+                    {
+                        db.ChangeTracker.Clear();
+                        continue;
+                    }
+
+                    logger.LogInformation(
+                        "[IDEMPOTENCY] Concurrent request still in progress on {Endpoint}.", endpoint);
+
+                    await WriteErrorAsync(http, StatusCodes.Status409Conflict,
+                        "IDEMPOTENCY_REQUEST_IN_PROGRESS",
+                        "العملية قيد التنفيذ حالياً، يرجى إعادة المحاولة",
+                        retryable: true,
+                        retryAfterSeconds: options.RetryAfterSeconds);
+
+                    return new ClaimOutcome(ClaimKind.Rejected, null);
+                }
+
+                // Stale: the process that claimed it did not finish and its lease has
+                // expired. Take it over under the concurrency token.
+                var reacquired = await TryReacquireAsync(db, existing, requestHash, http.RequestAborted);
+                if (reacquired != null)
+                {
+                    logger.LogWarning(
+                        "[IDEMPOTENCY] Reacquired an abandoned claim on {Endpoint}.", endpoint);
+                    return new ClaimOutcome(ClaimKind.Owned, reacquired);
+                }
+
+                db.ChangeTracker.Clear();
+            }
+
+            // Five consecutive lost races. Refusing is the honest answer: executing
+            // anyway would be exactly the double-submit this exists to prevent.
+            logger.LogWarning(
+                "[IDEMPOTENCY] Could not settle the claim for {Endpoint}.", endpoint);
+
+            await WriteErrorAsync(http, StatusCodes.Status409Conflict,
+                "IDEMPOTENCY_REQUEST_IN_PROGRESS",
+                "العملية قيد التنفيذ حالياً، يرجى إعادة المحاولة",
+                retryable: true,
+                retryAfterSeconds: options.RetryAfterSeconds);
+
+            return new ClaimOutcome(ClaimKind.Rejected, null);
+        }
+
+        /// <summary>Inserts the claim, or returns null if another writer won.</summary>
+        private static async Task<IdempotencyRecord?> TryInsertClaimAsync(
+            ApplicationDbContext db,
+            string accountId,
+            string key,
+            string endpoint,
+            string requestHash,
+            CancellationToken cancellationToken)
+        {
+            var record = new IdempotencyRecord
+            {
+                AccountId = accountId,
+                Key = key,
+                Endpoint = endpoint,
+                RequestHash = requestHash,
+                Status = IdempotencyStatus.InProgress,
+                ClaimedAt = DateTime.UtcNow
+            };
+
+            db.IdempotencyRecords.Add(record);
+
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                return record;
+            }
+            catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException)
+            {
+                // The unique index rejected the second row. That rejection IS the
+                // guarantee — it holds across instances and restarts, which no
+                // in-process lock could promise.
+                db.ChangeTracker.Clear();
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Reacquires an expired claim with a single conditional UPDATE.
+        ///
+        /// <c>ClaimToken</c> is configured as a concurrency token, so EF puts the
+        /// value that was read into the WHERE clause. Two instances that both decide
+        /// the claim is stale therefore issue the same UPDATE against the same old
+        /// token and exactly one affects a row; the other gets
+        /// <c>DbUpdateConcurrencyException</c> and stands down.
+        /// </summary>
+        private static async Task<IdempotencyRecord?> TryReacquireAsync(
+            ApplicationDbContext db,
+            IdempotencyRecord existing,
+            string requestHash,
+            CancellationToken cancellationToken)
+        {
+            existing.ClaimToken = Guid.NewGuid().ToString("N");
+            existing.ClaimedAt = DateTime.UtcNow;
+            existing.Status = IdempotencyStatus.InProgress;
+            existing.RequestHash = requestHash;
+            existing.StatusCode = null;
+            existing.ResponseBody = null;
+            existing.ResponseTruncated = false;
+            existing.CompletedAt = null;
+
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+                return existing;
+            }
+            catch (Exception ex) when (ex is DbUpdateConcurrencyException or DbUpdateException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Waits, for a bounded time, for the winner to finish — and returns the
+        /// completed record if it does.
+        ///
+        /// Bounded on purpose. An unbounded wait would hand any caller a way to hold
+        /// a request thread open indefinitely by claiming a key and never finishing.
+        /// On timeout the caller gets a typed retryable refusal instead of a guess.
+        /// </summary>
+        private static async Task<IdempotencyRecord?> WaitForCompletionAsync(
+            HttpContext http,
+            ApplicationDbContext db,
+            IdempotencyOptions options,
+            string accountId,
+            string key,
+            string endpoint)
+        {
+            var deadline = DateTime.UtcNow + options.WaitTimeout;
+
+            while (DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(options.PollInterval, http.RequestAborted);
+
+                var current = await db.IdempotencyRecords
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(r =>
+                        r.AccountId == accountId && r.Key == key && r.Endpoint == endpoint,
+                        http.RequestAborted);
+
+                if (current == null) return null;                       // released
+                if (current.Status == IdempotencyStatus.Completed) return current;
+            }
+
+            return null;
+        }
+
+        /// <summary>Pins the successful result to the key.</summary>
+        private static async Task CompleteAsync(
+            ApplicationDbContext db,
+            ILogger logger,
+            IdempotencyRecord record,
+            string endpoint,
+            CapturedResponse captured)
+        {
+            try
+            {
+                record.Status = IdempotencyStatus.Completed;
+                record.StatusCode = captured.StatusCode;
+                record.ResponseBody = captured.Truncated ? null : captured.Body;
+                record.ResponseTruncated = captured.Truncated;
+                record.CompletedAt = DateTime.UtcNow;
+                record.ClaimToken = Guid.NewGuid().ToString("N");
+
+                await db.SaveChangesAsync(CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                // The action SUCCEEDED and the client already has the response. The
+                // claim row is left as-is rather than deleted: leaving it means a
+                // retry is refused as in-progress and later reacquired, which risks
+                // one repeat; deleting it would guarantee one. Recorded loudly
+                // because it needs to be visible, not silently absorbed.
+                logger.LogError(ex,
+                    "[IDEMPOTENCY] Could not record the completed result for {Endpoint}.", endpoint);
+            }
+        }
+
+        /// <summary>Drops the claim so a retry may execute.</summary>
+        private static async Task ReleaseAsync(
+            ApplicationDbContext db,
+            ILogger logger,
+            IdempotencyRecord record,
+            string endpoint)
+        {
+            try
+            {
+                db.IdempotencyRecords.Remove(record);
+                await db.SaveChangesAsync(CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                // Not fatal: the lease makes an unreleased claim recoverable rather
+                // than permanent. Logged so it is visible rather than hidden.
+                logger.LogWarning(ex,
+                    "[IDEMPOTENCY] Could not release the claim for {Endpoint}; the lease will expire it.",
+                    endpoint);
+            }
         }
 
         // ─────────────────────────────────────────────────────────────
         //  Replay
         // ─────────────────────────────────────────────────────────────
 
-        private static async Task ReplayOrRejectAsync(
+        private static async Task ReplayAsync(
             HttpContext http,
             ILogger logger,
             IdempotencyRecord existing,
-            string requestHash,
             string endpoint)
         {
-            if (!string.Equals(existing.RequestHash, requestHash, StringComparison.Ordinal))
-            {
-                // Same key, different request. Replaying the stored response here
-                // would report success for an order that was never created — a
-                // fake success, which is worse than a clear error.
-                logger.LogWarning(
-                    "[IDEMPOTENCY] Key reused with a different payload on {Endpoint}.", endpoint);
-
-                await WriteErrorAsync(http, StatusCodes.Status409Conflict,
-                    "IDEMPOTENCY_KEY_REUSED", "تم استخدام مفتاح العملية لطلب مختلف");
-                return;
-            }
-
             if (existing.ResponseTruncated || existing.ResponseBody == null)
             {
                 // The operation happened; its response was too large to retain. We
@@ -210,49 +544,6 @@ namespace Shoofha.WebApi.Middleware
             http.Response.ContentType = "application/json; charset=utf-8";
             http.Response.Headers["Idempotent-Replay"] = "true";
             await http.Response.WriteAsync(existing.ResponseBody, Encoding.UTF8, http.RequestAborted);
-        }
-
-        private static async Task RecordAsync(
-            ApplicationDbContext db,
-            ILogger logger,
-            string accountId,
-            string key,
-            string endpoint,
-            string requestHash,
-            CapturedResponse captured)
-        {
-            try
-            {
-                db.IdempotencyRecords.Add(new IdempotencyRecord
-                {
-                    AccountId = accountId,
-                    Key = key,
-                    Endpoint = endpoint,
-                    RequestHash = requestHash,
-                    Status = IdempotencyStatus.Completed,
-                    StatusCode = captured.StatusCode,
-                    ResponseBody = captured.Truncated ? null : captured.Body,
-                    ResponseTruncated = captured.Truncated,
-                    CompletedAt = DateTime.UtcNow
-                });
-
-                await db.SaveChangesAsync(CancellationToken.None);
-            }
-            catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException)
-            {
-                // Lost a race with a concurrent identical request. The unique index
-                // on (AccountId, Key, Endpoint) rejected the second row — the work
-                // is already done and recorded, so this is not an error.
-                Detach(db);
-                logger.LogInformation(
-                    "[IDEMPOTENCY] Record for {Endpoint} already existed; not overwritten.", endpoint);
-            }
-        }
-
-        internal static void Detach(ApplicationDbContext db)
-        {
-            foreach (var entry in db.ChangeTracker.Entries<IdempotencyRecord>().ToList())
-                entry.State = EntityState.Detached;
         }
 
         // ─────────────────────────────────────────────────────────────

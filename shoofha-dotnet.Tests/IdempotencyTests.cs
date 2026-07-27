@@ -363,28 +363,68 @@ namespace Shoofha.Tests
         // ── Cancellation ──────────────────────────────────────────────────
 
         [Fact]
-        public async Task A_cancelled_request_records_nothing()
+        public async Task An_action_abandoned_mid_flight_releases_the_claim()
         {
+            using var cts = new System.Threading.CancellationTokenSource();
+
+            var pending = _api.Client.SendAsync(
+                _api.Post("/api/v1/probe/orders/cancellable", User1, "k1", Body), cts.Token);
+
+            // Give the request time to reach the action and block on the gate.
+            await Task.Delay(300);
+            cts.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+
+            // The action never produced a result, so the key must not stay claimed —
+            // otherwise one cancelled request would lock that key out until the
+            // lease expired.
+            await WaitUntil(async () =>
+                await _api.WithDbAsync(db => db.IdempotencyRecords.CountAsync()) == 0);
+
+            Assert.Equal(0, await _api.WithDbAsync(db => db.IdempotencyRecords.CountAsync()));
+
+            // And the retry is free to run.
+            var retry = await Send(User1, "k1", Body);
+            Assert.Equal(HttpStatusCode.Created, retry.StatusCode);
+        }
+
+        [Fact]
+        public async Task A_client_that_disconnects_after_the_work_completed_still_gets_a_replay()
+        {
+            // THE CANONICAL CASE. Idempotency exists because the client retries when
+            // it never saw a response. If the action finished, the order exists —
+            // recording it is what stops the retry from creating a second one, even
+            // though nobody received the first response.
             using var cts = new System.Threading.CancellationTokenSource();
 
             var pending = _api.Client.SendAsync(
                 _api.Post("/api/v1/probe/orders/slow", User1, "k1", Body), cts.Token);
 
-            // Give the request time to reach the action and block on the gate.
-            await Task.Delay(200);
+            await Task.Delay(300);
             cts.Cancel();
-
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
 
+            // The server-side action runs to completion regardless.
             _api.Probe.Gate.Release();
 
-            // Nothing is COMPLETED, so a later retry is never handed a response for
-            // an operation whose outcome nobody observed.
-            var completed = await _api.WithDbAsync(db => db.IdempotencyRecords
-                .AsNoTracking()
-                .CountAsync(r => r.Status == IdempotencyStatus.Completed));
+            await WaitUntil(async () => await _api.WithDbAsync(db => db.IdempotencyRecords
+                .CountAsync(r => r.Status == IdempotencyStatus.Completed)) == 1);
 
-            Assert.Equal(0, completed);
+            var retry = await Send(User1, "k1", Body, "/api/v1/probe/orders/slow");
+
+            Assert.Equal(HttpStatusCode.Created, retry.StatusCode);
+            Assert.Equal(1, _api.Probe.Executions);      // not executed a second time
+        }
+
+        private static async Task WaitUntil(Func<Task<bool>> condition)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (await condition()) return;
+                await Task.Delay(50);
+            }
         }
     }
 }
