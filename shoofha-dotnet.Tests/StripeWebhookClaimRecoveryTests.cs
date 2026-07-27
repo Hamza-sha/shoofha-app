@@ -551,6 +551,172 @@ namespace Shoofha.Tests
             Assert.Equal(0, completed);
         }
 
+        // ═══ Transaction boundaries ═══════════════════════════════════════
+
+        /// <summary>Writes to the database (as the real compensation service does)
+        /// and then fails, so a rollback has something to undo.</summary>
+        private sealed class WritingThenFailingStock : IStockCompensationService
+        {
+            private readonly ApplicationDbContext _db;
+            public WritingThenFailingStock(ApplicationDbContext db) => _db = db;
+
+            public async Task<StockCompensationOutcome> RestoreAsync(
+                string orderId, string reason, CancellationToken ct = default)
+            {
+                var product = await _db.Products.FirstAsync(p => p.Id == "p1", ct);
+                product.Stock += 2;
+                await _db.SaveChangesAsync(ct);
+
+                throw new InvalidOperationException("failed after writing");
+            }
+        }
+
+        [Fact]
+        public async Task A_failure_after_the_restock_rolls_back_the_order_change_too()
+        {
+            await SeedOrderAsync(isPaid: false, status: "pending");
+
+            await using (var db = Db())
+            {
+                var ctrl = Controller(db, new FakeRedisCache(), new WritingThenFailingStock(db));
+                Post(ctrl, FailedEvent("evt_atomic"));
+
+                Assert.Equal(500, StatusOf(await ctrl.Webhook()));
+            }
+
+            await using var verify = Db();
+
+            // NEITHER change survives. Separate commits would have left the stock
+            // credited back for an order still marked pending, or the order marked
+            // failed with its stock still held — a half-applied event that no retry
+            // can reason about.
+            var order = await verify.Orders.AsNoTracking().SingleAsync();
+            var product = await verify.Products.AsNoTracking().SingleAsync();
+
+            Assert.Equal("pending", order.Status);
+            Assert.Equal(10, product.Stock);
+        }
+
+        [Fact]
+        public async Task The_status_change_and_the_restock_commit_together()
+        {
+            await SeedOrderAsync(isPaid: false, status: "pending");
+
+            await using (var db = Db())
+            {
+                // The REAL compensation service, so this exercises the ambient
+                // transaction it joins rather than a stand-in.
+                var stock = new StockCompensationService(
+                    db, NullLogger<StockCompensationService>.Instance);
+
+                var ctrl = Controller(db, new FakeRedisCache(), stock);
+                Post(ctrl, FailedEvent("evt_both"));
+
+                Assert.Equal(200, StatusOf(await ctrl.Webhook()));
+            }
+
+            await using var verify = Db();
+            var order = await verify.Orders.AsNoTracking().SingleAsync();
+            var product = await verify.Products.AsNoTracking().SingleAsync();
+
+            Assert.Equal("payment_failed", order.Status);
+            Assert.NotNull(order.StockRestoredAt);
+            Assert.Equal(12, product.Stock);       // the two reserved units are back
+        }
+
+        // ═══ Partial refunds on unusual states ════════════════════════════
+
+        [Fact]
+        public async Task A_partial_refund_does_not_promote_an_unpaid_order_to_paid()
+        {
+            // The first version of this handler cleared IsPaid for every refund; the
+            // fix for that set it to TRUE, which overshoots. "Some money came back"
+            // is not evidence about how much went in — an order whose success event
+            // never arrived, or was rejected on an amount mismatch, must not be
+            // promoted to paid by a refund event.
+            await SeedOrderAsync(isPaid: false, status: "pending");
+
+            await using var db = Db();
+            var (ctrl, _) = Build(db, new FakeRedisCache());
+            Post(ctrl, RefundEvent("evt_unpaid_partial", 100000, 5000, refunded: false));
+
+            Assert.Equal(200, StatusOf(await ctrl.Webhook()));
+
+            var order = await db.Orders.AsNoTracking().SingleAsync();
+            Assert.False(order.IsPaid);
+            Assert.Equal("partially_refunded", order.Status);
+            Assert.Equal(5000, order.RefundedMinorUnits);   // the fact it does carry
+        }
+
+        [Fact]
+        public async Task A_partial_refund_keeps_a_genuinely_paid_order_paid()
+        {
+            // The other half of the same rule: prior payment truth is PRESERVED, not
+            // overwritten in either direction.
+            await SeedOrderAsync(isPaid: true, status: "processing");
+
+            await using var db = Db();
+            var (ctrl, _) = Build(db, new FakeRedisCache());
+            Post(ctrl, RefundEvent("evt_paid_partial", 100000, 5000, refunded: false));
+
+            await ctrl.Webhook();
+
+            var order = await db.Orders.AsNoTracking().SingleAsync();
+            Assert.True(order.IsPaid);          // 95 JOD is still captured
+            Assert.Equal("partially_refunded", order.Status);
+        }
+
+        [Fact]
+        public async Task A_late_partial_refund_after_a_full_one_does_not_resurrect_payment()
+        {
+            await SeedOrderAsync(isPaid: true, status: "processing");
+            var cache = new FakeRedisCache();
+
+            await using (var db = Db())
+            {
+                var (ctrl, _) = Build(db, cache);
+                Post(ctrl, RefundEvent("evt_full", 100000, 100000, refunded: true));
+                await ctrl.Webhook();
+            }
+
+            // A smaller, out-of-order event arrives afterwards.
+            await using (var db = Db())
+            {
+                var (ctrl, _) = Build(db, cache);
+                Post(ctrl, RefundEvent("evt_late_small", 100000, 5000, refunded: false));
+                await ctrl.Webhook();
+            }
+
+            await using var verify = Db();
+            var order = await verify.Orders.AsNoTracking().SingleAsync();
+
+            Assert.Equal("refunded", order.Status);
+            Assert.False(order.IsPaid);
+            Assert.Equal(100000, order.RefundedMinorUnits);   // monotonic
+        }
+
+        [Fact]
+        public async Task A_partial_refund_on_a_cod_order_leaves_it_unpaid()
+        {
+            await SeedOrderAsync(isPaid: false, status: "pending");
+
+            await using (var db = Db())
+            {
+                var order = await db.Orders.SingleAsync();
+                order.PaymentMethod = "cod";
+                await db.SaveChangesAsync();
+            }
+
+            await using var work = Db();
+            var (ctrl, _) = Build(work, new FakeRedisCache());
+            Post(ctrl, RefundEvent("evt_cod", 100000, 5000, refunded: false));
+
+            await ctrl.Webhook();
+
+            var refreshed = await work.Orders.AsNoTracking().SingleAsync();
+            Assert.False(refreshed.IsPaid);
+        }
+
         // ═══ The storage guarantee ════════════════════════════════════════
 
         [Fact]

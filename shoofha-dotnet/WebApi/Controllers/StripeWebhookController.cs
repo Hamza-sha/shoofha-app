@@ -225,7 +225,7 @@ namespace Shoofha.WebApi.Controllers
             order.Status = "processing";
             order.StripePaymentIntentId ??= intent.Id;
             order.UpdatedAt = DateTime.UtcNow;
-            await _db.SaveChangesAsync();
+            await _db.SaveChangesAsync(HttpContext.RequestAborted);
 
             // No amounts, no customer data, no payment details — just the fact.
             _logger.LogInformation("[STRIPE] Order {OrderId} marked paid.", order.Id);
@@ -254,20 +254,28 @@ namespace Shoofha.WebApi.Controllers
             {
                 // Idempotent, but still ensure compensation ran — an earlier attempt
                 // may have set the status and then failed before restoring stock.
-                await _stock.RestoreAsync(order.Id, targetStatus);
+                await _stock.RestoreAsync(order.Id, targetStatus, HttpContext.RequestAborted);
                 return;
             }
 
             order.Status = targetStatus;
             order.UpdatedAt = DateTime.UtcNow;
-            await _db.SaveChangesAsync();
 
             // The order will not be fulfilled, so the stock it reserved at creation
             // goes back to the catalogue. Without this the decrement made by
             // OrdersController.CreateOrder was permanent, and the catalogue slowly
             // under-reported availability until items looked sold out while sitting
             // on the shelf.
-            await _stock.RestoreAsync(order.Id, targetStatus);
+            //
+            // ORDERING AND ATOMICITY. The status change is NOT flushed on its own
+            // first. Both changes are made against the same DbContext inside the
+            // transaction Webhook() opened, and the trailing SaveChanges below
+            // covers whatever the compensation did not already write. One COMMIT
+            // therefore decides both: there is no interval in which the order is
+            // marked failed while its stock is still held, or the reverse.
+            await _stock.RestoreAsync(order.Id, targetStatus, HttpContext.RequestAborted);
+
+            await _db.SaveChangesAsync(HttpContext.RequestAborted);
 
             _logger.LogInformation("[STRIPE] Order {OrderId} marked {Status}.", order.Id, targetStatus);
         }
@@ -356,17 +364,30 @@ namespace Shoofha.WebApi.Controllers
                 order.IsPaid = false;
 
                 // A fully refunded order will not be fulfilled, so its reserved
-                // stock goes back. Idempotent — see StockCompensationService.
-                await _stock.RestoreAsync(order.Id, "full_refund");
+                // stock goes back. Idempotent — see StockCompensationService, which
+                // joins the transaction Webhook() opened rather than committing
+                // separately, so the refund state and the restock land together.
+                await _stock.RestoreAsync(order.Id, "full_refund", HttpContext.RequestAborted);
             }
             else
             {
                 order.Status = "partially_refunded";
 
-                // Part of the payment is STILL CAPTURED, so the order remains paid.
-                // This is the correction: the previous code cleared IsPaid here.
-                order.IsPaid = true;
-
+                // IsPaid IS DELIBERATELY LEFT ALONE.
+                //
+                // The first version of this handler cleared it for every refund,
+                // including partial ones, so a 5 JOD goodwill refund on a 100 JOD
+                // order reported the whole order unpaid. The fix for that set it to
+                // TRUE — which overshot in the other direction: a partial refund
+                // does not establish that an order was ever paid. A COD order, or
+                // one whose success event has not arrived (or was rejected on an
+                // amount mismatch), would be promoted to paid by a refund event.
+                // "Some money came back" is not evidence about how much went in.
+                //
+                // A partial refund changes how much is refunded — recorded above in
+                // RefundedMinorUnits — and nothing else. Whatever the payment state
+                // was, it stays.
+                //
                 // Stock is deliberately NOT restored on a partial refund: the event
                 // does not say which line items came back, and inferring that from
                 // an amount would corrupt inventory. Owner policy decision — see
@@ -374,7 +395,7 @@ namespace Shoofha.WebApi.Controllers
             }
 
             order.UpdatedAt = DateTime.UtcNow;
-            await _db.SaveChangesAsync();
+            await _db.SaveChangesAsync(HttpContext.RequestAborted);
 
             _logger.LogInformation(
                 "[STRIPE] Order {OrderId} refund applied: status {Status}.",

@@ -162,17 +162,32 @@ namespace Shoofha.Infrastructure.Services
         }
 
         /// <summary>
-        /// Starts a transaction where the provider supports one.
+        /// Starts a transaction, or JOINS the caller's.
         ///
-        /// Returns null under the in-memory provider rather than failing: the unit
-        /// tests exercise the decision logic, and PostgreSQL — where this actually
-        /// runs — always yields a real transaction. Swallowing the difference here
-        /// keeps the production path honest instead of weakening it to match a
-        /// test double.
+        /// AN AMBIENT TRANSACTION IS NOT AN ERROR — IT IS THE POINT. The webhook
+        /// handlers update the order's payment state and then call this service.
+        /// Those two changes must land together: a status update that commits while
+        /// the restock does not leaves the catalogue permanently short, and a
+        /// restock that commits while the status update does not credits stock back
+        /// for an order still marked payable. When the caller has already opened a
+        /// transaction this method returns null, so the work joins that transaction
+        /// and one COMMIT decides both outcomes.
+        ///
+        /// It also returns null under the in-memory provider, which has no
+        /// transactions at all. Those tests are single-threaded and exercise the
+        /// decision logic; atomicity is a relational property and is asserted
+        /// against a relational provider, not here.
         /// </summary>
         private async Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?>
             BeginTransactionOrNullAsync(CancellationToken cancellationToken)
         {
+            // Explicit, rather than discovered by catching the exception that
+            // BeginTransaction would throw. Relying on the exception worked, but it
+            // made "joins the caller's transaction" an accident of error handling
+            // rather than a stated behaviour — and a future refactor could have
+            // turned it back into two commits without any test noticing.
+            if (_db.Database.CurrentTransaction != null) return null;
+
             try
             {
                 return await _db.Database.BeginTransactionAsync(cancellationToken);
