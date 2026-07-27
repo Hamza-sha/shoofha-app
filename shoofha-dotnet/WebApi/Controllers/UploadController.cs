@@ -170,6 +170,7 @@ namespace Shoofha.WebApi.Controllers
         /// </summary>
         [Authorize]
         [RequireAccountContext]
+        [EnableRateLimiting(UploadRateLimit.DeletePolicyName)]
         [HttpDelete]
         public async Task<IActionResult> DeleteUpload(
             [FromBody] UploadDeleteRequestDto req,

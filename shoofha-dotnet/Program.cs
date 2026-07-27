@@ -183,10 +183,17 @@ builder.Services.AddRateLimiter(options =>
     // applies ONLY to upload paths. Chaining (rather than replacing) is what lets
     // uploads carry an extra, stricter constraint without loosening anything else —
     // a request must satisfy every limiter in the chain.
+    //
+    // The partition key comes from UploadRateLimit.PartitionKeyFor for every
+    // limiter, not only the upload ones. It used to be
+    // `User.Identity?.Name ?? ip ?? "anonymous"`, and Identity.Name is the
+    // ClaimTypes.Name claim — which JwtTokenGenerator fills with the user's DISPLAY
+    // NAME. Two users who chose the same display name shared one global budget, and
+    // any caller could collide with a target on purpose by renaming themselves.
     options.GlobalLimiter = PartitionedRateLimiter.CreateChained(
         PartitionedRateLimiter.Create<HttpContext, string>(context =>
             RateLimitPartition.GetFixedWindowLimiter(
-                partitionKey: context.User.Identity?.Name ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
+                partitionKey: UploadRateLimit.PartitionKeyFor(context),
                 factory: partition => new FixedWindowRateLimiterOptions
                 {
                     AutoReplenishment = true,
@@ -213,6 +220,11 @@ builder.Services.AddRateLimiter(options =>
     // carry 50 MB. See UploadRateLimit for the reasoning and for the paired
     // concurrency limiter chained into the global limiter above.
     options.AddPolicy(UploadRateLimit.PolicyName, UploadRateLimit.RatePartition);
+
+    // Deletes get their own budget. They had none: they fell through to the global
+    // 100/min allowance a JSON read gets, while each one costs a round trip to
+    // object storage.
+    options.AddPolicy(UploadRateLimit.DeletePolicyName, UploadRateLimit.DeletePartition);
 });
 
 // --- Swagger / OpenAPI Configuration ---
