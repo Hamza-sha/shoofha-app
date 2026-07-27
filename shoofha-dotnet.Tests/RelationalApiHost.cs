@@ -393,6 +393,22 @@ namespace Shoofha.Tests
             return StatusCode(500, new { code = "PROBE_FAILED", message = "فشل", detail = "فشل", errors = new { } });
         }
 
+        /// <summary>Returns a response larger than the retention ceiling, to drive
+        /// the "the operation happened but its response was not retained" path.</summary>
+        [Authorize]
+        [RequireAccountContext]
+        [Idempotent]
+        [HttpPost("orders/huge")]
+        public IActionResult CreateHuge([FromBody] ProbeRequestDto req)
+        {
+            _state.BoundStoreIds.Enqueue(req?.StoreId);
+            return StatusCode(201, new
+            {
+                id = _state.NextId(),
+                padding = new string('x', 400 * 1024)
+            });
+        }
+
         /// <summary>Not marked <c>[Idempotent]</c>: proves the middleware is inert on
         /// endpoints that did not opt in, even when a key is supplied.</summary>
         [Authorize]
