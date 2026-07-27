@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -68,6 +69,15 @@ class UploadResult {
 }
 
 class UploadApi {
+  /// Ceiling for pushing the body to the server.
+  ///
+  /// Sized for the server's own limits: 50 MB is the video cap, and this must
+  /// comfortably exceed the time that takes on a poor mobile connection.
+  static const Duration _uploadTimeout = Duration(minutes: 5);
+
+  /// Ceiling for reading the (small JSON) response once the body is sent.
+  static const Duration _responseTimeout = Duration(seconds: 30);
+
   /// Upload an image for [purpose]. Returns the absolute URL to persist.
   static Future<String> uploadImage(
     File file, {
@@ -159,8 +169,26 @@ class UploadApi {
       contentType: MediaType.parse(_declaredTypeHint(file.path)),
     ));
 
-    final streamed = await request.send();
-    final body = await streamed.stream.bytesToString();
+    // Uploads bypass ApiClient, so they do not inherit its timeout. Without one,
+    // a stalled connection leaves the future pending forever and the caller's
+    // progress UI never resolves — the user sees a spinner with no way out.
+    //
+    // The window is deliberately much larger than the JSON timeout: a 50 MB video
+    // on a slow mobile link legitimately takes minutes, and a timeout shorter than
+    // the work would turn a working upload into a phantom failure (with the bytes
+    // possibly still landing server-side).
+    //
+    // Applied to send() AND to draining the response, because either can stall.
+    final http.StreamedResponse streamed;
+    final String body;
+    try {
+      streamed = await request.send().timeout(_uploadTimeout);
+      body = await streamed.stream.bytesToString().timeout(_responseTimeout);
+    } on TimeoutException {
+      // 408 is the client-visible signal; the Arabic message is what the user
+      // reads. Never reported as success.
+      throw ApiException(408, 'انتهت مهلة رفع الملف. تحقق من الاتصال وحاول مرة أخرى');
+    }
 
     if (streamed.statusCode >= 200 && streamed.statusCode < 300) {
       return UploadResult.fromJson(jsonDecode(body) as Map<String, dynamic>);

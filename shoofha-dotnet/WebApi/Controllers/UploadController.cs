@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Shoofha.Application.DTOs;
@@ -118,6 +119,7 @@ namespace Shoofha.WebApi.Controllers
         /// strictest sensible image policy rather than failing outright.</param>
         [Authorize]
         [RequireAccountContext]
+        [EnableRateLimiting(UploadRateLimit.PolicyName)]
         [HttpPost("image")]
         [RequestSizeLimit(UploadContentInspector.MaxImageBytes + 1024 * 1024)]
         public Task<IActionResult> UploadImage(
@@ -132,6 +134,7 @@ namespace Shoofha.WebApi.Controllers
 
         [Authorize]
         [RequireAccountContext]
+        [EnableRateLimiting(UploadRateLimit.PolicyName)]
         [HttpPost("video")]
         [RequestSizeLimit(UploadContentInspector.MaxVideoBytes + 1024 * 1024)]
         public Task<IActionResult> UploadVideo(
@@ -192,7 +195,7 @@ namespace Shoofha.WebApi.Controllers
             }
             catch (OperationCanceledException)
             {
-                return Error(499, "UPLOAD_CANCELLED", "تم إلغاء العملية");
+                return Cancelled();
             }
             catch (Exception ex)
             {
@@ -206,7 +209,35 @@ namespace Shoofha.WebApi.Controllers
         //  Core
         // ─────────────────────────────────────────────────────────────
 
+        /// <summary>
+        /// Cancellation is handled in ONE place, for the whole operation.
+        ///
+        /// The token is threaded into every DB query, every stream read and the
+        /// storage call, so any of them may be the one that observes the
+        /// cancellation — and the EF provider raises it as an exception rather than
+        /// returning. Catching per call site meant the outcome depended on which
+        /// step happened to notice first: some produced the standard envelope,
+        /// others escaped as a raw exception. One wrapper makes a cancelled upload
+        /// answer the same way regardless of where it was cancelled.
+        /// </summary>
         private async Task<IActionResult> HandleUpload(
+            IFormFile? file,
+            string purposeKey,
+            UploadKind endpointKind,
+            UploadScope scope,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await HandleUploadCore(file, purposeKey, endpointKind, scope, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return Cancelled();
+            }
+        }
+
+        private async Task<IActionResult> HandleUploadCore(
             IFormFile? file,
             string purposeKey,
             UploadKind endpointKind,
@@ -261,7 +292,15 @@ namespace Shoofha.WebApi.Controllers
 
             // ── Signature check on the real bytes ─────────────────────────
             var header = new byte[UploadContentInspector.HeaderBytes];
-            var headerLength = await ReadAtLeastAsync(stream, header, cancellationToken);
+            int headerLength;
+            try
+            {
+                headerLength = await ReadAtLeastAsync(stream, header, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return Cancelled();
+            }
 
             var inspection = UploadContentInspector.Inspect(
                 new ReadOnlySpan<byte>(header, 0, headerLength), spec.Kind);
@@ -277,22 +316,39 @@ namespace Shoofha.WebApi.Controllers
             var objectKey = $"{spec.Key}/{_ctx.AccountId}/{Guid.NewGuid():N}.{media.Extension}";
 
             // Rewind: the header read above consumed the first bytes.
-            var body = await RewindOrBufferAsync(stream, header, headerLength, maxBytes, cancellationToken);
-            if (body == null)
+            PreparedBody body;
+            try
+            {
+                body = await PrepareBodyAsync(stream, header, headerLength, maxBytes, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return Cancelled();
+            }
+
+            if (body.TooLarge)
                 return Error(413, "UPLOAD_TOO_LARGE",
                     UploadContentInspector.TooLargeMessage(spec.Kind));
 
             await using (body)
             {
+                var content = body.Content!;
+                var size = body.Length;
+
                 string url;
                 try
                 {
                     url = await _storage.UploadObjectAsync(
-                        body, objectKey, media.ContentType, cancellationToken);
+                        content, objectKey, media.ContentType, cancellationToken);
                 }
                 catch (OperationCanceledException)
                 {
-                    return Error(499, "UPLOAD_CANCELLED", "تم إلغاء الرفع");
+                    // A cancelled upload may have written a PARTIAL object. We do
+                    // not claim to have cleaned it up — see
+                    // docs/remediation/UPLOAD_SECURITY_REPORT.md ("orphaned
+                    // objects"). Saying nothing here is deliberate: a rollback
+                    // claim we cannot honour is worse than an acknowledged gap.
+                    return Cancelled();
                 }
                 catch (StorageNotConfiguredException)
                 {
@@ -310,7 +366,7 @@ namespace Shoofha.WebApi.Controllers
                     Url = url,
                     ObjectKey = objectKey,
                     ContentType = media.ContentType,
-                    Size = body.Length,
+                    Size = size,
                     Purpose = spec.Key
                 });
             }
@@ -399,6 +455,9 @@ namespace Shoofha.WebApi.Controllers
                 .Select(o => new { o.Id, o.BuyerAccountId, o.Status, o.StoreId })
                 .FirstOrDefaultAsync(cancellationToken);
 
+            // Not found and not-yours return the SAME shape of refusal by design in
+            // terms of information value: a caller learns nothing about whether an
+            // order id exists that they do not own.
             if (order == null)
                 return Error(404, "ORDER_NOT_FOUND", "الطلب المحدد غير موجود");
 
@@ -523,12 +582,61 @@ namespace Shoofha.WebApi.Controllers
         }
 
         /// <summary>
-        /// Produces a seekable stream of the whole upload, reusing the already-read
-        /// header. Enforces <paramref name="maxBytes"/> while copying and returns
-        /// null if exceeded, so a body larger than its declared Length cannot slip
-        /// through.
+        /// The upload body, ready to hand to storage, plus who owns its lifetime.
+        ///
+        /// <see cref="Content"/> is NOT always ours to dispose: in the common case
+        /// it is the request's own <see cref="IFormFile"/> stream, which the caller
+        /// already disposes. Tracking ownership explicitly avoids a double dispose
+        /// and, more importantly, avoids the opposite mistake — leaking the spooled
+        /// temp file when we DO own it.
         /// </summary>
-        private static async Task<MemoryStream?> RewindOrBufferAsync(
+        private readonly struct PreparedBody : IAsyncDisposable
+        {
+            public Stream? Content { get; init; }
+            public long Length { get; init; }
+            public bool TooLarge { get; init; }
+            private bool OwnsContent { get; init; }
+
+            public static PreparedBody Oversized() => new() { TooLarge = true };
+
+            public static PreparedBody Borrowed(Stream s, long length) =>
+                new() { Content = s, Length = length, OwnsContent = false };
+
+            public static PreparedBody Owned(Stream s, long length) =>
+                new() { Content = s, Length = length, OwnsContent = true };
+
+            public async ValueTask DisposeAsync()
+            {
+                if (OwnsContent && Content != null) await Content.DisposeAsync();
+            }
+        }
+
+        /// <summary>
+        /// Produces a rewound, size-checked stream of the whole upload WITHOUT
+        /// copying it into memory.
+        ///
+        /// WHY NOT MemoryStream: this method used to buffer the entire body into a
+        /// <c>MemoryStream</c> — up to 50 MB per in-flight video, on the large
+        /// object heap, for every concurrent request. A handful of simultaneous
+        /// uploads was enough to pressure the process, which made the endpoint a
+        /// cheap memory-exhaustion lever for any authenticated caller.
+        ///
+        /// The seekable path (what ASP.NET Core actually gives us for a multipart
+        /// file — small parts in memory, large parts already spooled to disk by the
+        /// form reader) now simply rewinds and hands the SAME stream to storage.
+        /// Zero extra copies, zero extra bytes held.
+        ///
+        /// The non-seekable path spools to a temp FILE opened with
+        /// <c>DeleteOnClose</c>, so the bytes never sit in managed memory and the
+        /// file cannot outlive the request even if the process is killed mid-flight
+        /// on a platform that honours the flag. It is still bounded: the copy stops
+        /// the moment the cap is breached.
+        ///
+        /// <see cref="IStorageService.UploadObjectAsync"/> already accepts a
+        /// <see cref="Stream"/>, so no contract change was required to stop
+        /// buffering — the contract was never the constraint.
+        /// </summary>
+        private static async Task<PreparedBody> PrepareBodyAsync(
             Stream source,
             byte[] header,
             int headerLength,
@@ -537,38 +645,73 @@ namespace Shoofha.WebApi.Controllers
         {
             if (source.CanSeek)
             {
+                // Length is now the REAL byte count, not the declared part length.
+                if (source.Length > maxBytes) return PreparedBody.Oversized();
+
                 source.Position = 0;
-                var seekable = new MemoryStream();
-                await CopyBoundedAsync(source, seekable, maxBytes, cancellationToken);
-                if (seekable.Length > maxBytes) { await seekable.DisposeAsync(); return null; }
-                seekable.Position = 0;
-                return seekable;
+                return PreparedBody.Borrowed(source, source.Length);
             }
 
-            var buffered = new MemoryStream();
-            await buffered.WriteAsync(header.AsMemory(0, headerLength), cancellationToken);
-            await CopyBoundedAsync(source, buffered, maxBytes, cancellationToken);
+            var spool = new FileStream(
+                Path.Combine(Path.GetTempPath(), $"shoofha-upload-{Guid.NewGuid():N}.tmp"),
+                FileMode.CreateNew,
+                FileAccess.ReadWrite,
+                FileShare.None,
+                bufferSize: 81920,
+                FileOptions.DeleteOnClose | FileOptions.Asynchronous);
 
-            if (buffered.Length > maxBytes) { await buffered.DisposeAsync(); return null; }
+            try
+            {
+                await spool.WriteAsync(header.AsMemory(0, headerLength), cancellationToken);
 
-            buffered.Position = 0;
-            return buffered;
+                var exceeded = await CopyBoundedAsync(spool, source, maxBytes, cancellationToken);
+                if (exceeded)
+                {
+                    await spool.DisposeAsync();
+                    return PreparedBody.Oversized();
+                }
+
+                var length = spool.Length;
+                spool.Position = 0;
+                return PreparedBody.Owned(spool, length);
+            }
+            catch
+            {
+                // Includes cancellation: the spool file must not survive the failure.
+                await spool.DisposeAsync();
+                throw;
+            }
         }
 
-        private static async Task CopyBoundedAsync(
-            Stream source, Stream destination, long maxBytes, CancellationToken cancellationToken)
+        /// <summary>Copies until EOF or until the cap is breached. Returns true if
+        /// the cap was breached.</summary>
+        private static async Task<bool> CopyBoundedAsync(
+            Stream destination, Stream source, long maxBytes, CancellationToken cancellationToken)
         {
             var buffer = new byte[81920];
             while (true)
             {
                 var read = await source.ReadAsync(buffer, cancellationToken);
-                if (read == 0) return;
+                if (read == 0) return false;
                 await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
 
                 // Stop as soon as the cap is breached — never buffer unbounded input.
-                if (destination.Length > maxBytes) return;
+                if (destination.Length > maxBytes) return true;
             }
         }
+
+        /// <summary>
+        /// Client-cancelled upload.
+        ///
+        /// Uses 400, not 499. 499 is an nginx-specific extension with no meaning in
+        /// RFC 9110; ASP.NET Core does not define it, intermediaries may mangle it,
+        /// and the Flutter client's `ApiException` has no special handling for it —
+        /// so it carried no information the machine-readable `code` does not already
+        /// carry. The disambiguating signal is `UPLOAD_CANCELLED` in the standard
+        /// error envelope, which is where every other outcome is already expressed.
+        /// </summary>
+        private IActionResult Cancelled() =>
+            Error(400, "UPLOAD_CANCELLED", "تم إلغاء الرفع");
 
         private IActionResult Error(int status, string code, string message) =>
             StatusCode(status, new { code, message, detail = message, errors = new { } });

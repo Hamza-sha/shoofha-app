@@ -713,12 +713,106 @@ namespace Shoofha.Tests
             Assert.False(UploadContentInspector.Inspect(Array.Empty<byte>(), UploadKind.Image).Ok);
         }
 
+        /// <summary>
+        /// The allowlist must describe what the detector ACTUALLY returns.
+        ///
+        /// The previous version of this test asserted only on the contents of the
+        /// `AllowedImageTypes` set. That set was dead — `DetectFormat` returned
+        /// hand-written literals and never consulted it — so the test passed while
+        /// proving nothing about what the endpoint accepts. It would have kept
+        /// passing if the detector had started returning `image/gif`. These
+        /// assertions run the detector.
+        /// </summary>
         [Fact]
-        public void Svg_allowlist_excludes_svg_and_gif()
+        public void Every_type_the_detector_returns_is_on_the_allowlist()
         {
+            var images = new[]
+            {
+                Pad(new byte[] { 0xFF, 0xD8, 0xFF }),
+                Pad(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }),
+                Riff("WEBP"),
+            };
+
+            foreach (var bytes in images)
+            {
+                var res = UploadContentInspector.Inspect(bytes, UploadKind.Image);
+                Assert.True(res.Ok);
+                Assert.Contains(res.Media!.ContentType, UploadContentInspector.AllowedImageTypes);
+                Assert.Equal(UploadKind.Image, res.Media.Kind);
+            }
+
+            var videos = new[] { Iso("isom"), Iso("qt  "), Pad(new byte[] { 0x1A, 0x45, 0xDF, 0xA3 }) };
+
+            foreach (var bytes in videos)
+            {
+                var res = UploadContentInspector.Inspect(bytes, UploadKind.Video);
+                Assert.True(res.Ok);
+                Assert.Contains(res.Media!.ContentType, UploadContentInspector.AllowedVideoTypes);
+                Assert.Equal(UploadKind.Video, res.Media.Kind);
+            }
+        }
+
+        [Fact]
+        public void The_advertised_image_allowlist_is_exactly_what_the_detector_produces()
+        {
+            var produced = new[]
+            {
+                UploadContentInspector.Inspect(Pad(new byte[] { 0xFF, 0xD8, 0xFF }), UploadKind.Image).Media!.ContentType,
+                UploadContentInspector.Inspect(Pad(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }), UploadKind.Image).Media!.ContentType,
+                UploadContentInspector.Inspect(Riff("WEBP"), UploadKind.Image).Media!.ContentType,
+            };
+
+            // No advertised type is unreachable, and no reachable type is
+            // unadvertised — the two can no longer drift apart.
+            Assert.Equal(
+                UploadContentInspector.AllowedImageTypes.OrderBy(x => x).ToArray(),
+                produced.Distinct().OrderBy(x => x).ToArray());
+        }
+
+        [Fact]
+        public void The_advertised_video_allowlist_is_exactly_what_the_detector_produces()
+        {
+            var produced = new[]
+            {
+                UploadContentInspector.Inspect(Iso("isom"), UploadKind.Video).Media!.ContentType,
+                UploadContentInspector.Inspect(Iso("qt  "), UploadKind.Video).Media!.ContentType,
+                UploadContentInspector.Inspect(Pad(new byte[] { 0x1A, 0x45, 0xDF, 0xA3 }), UploadKind.Video).Media!.ContentType,
+            };
+
+            Assert.Equal(
+                UploadContentInspector.AllowedVideoTypes.OrderBy(x => x).ToArray(),
+                produced.Distinct().OrderBy(x => x).ToArray());
+        }
+
+        [Fact]
+        public void Svg_and_gif_bytes_are_rejected_by_the_detector_itself()
+        {
+            // Behavioural, not declarative: real SVG bytes and real GIF bytes are
+            // refused, whatever the allowlist happens to say.
+            var svg = Pad(Encoding.UTF8.GetBytes("<svg xmlns=\"http://www.w3.org/2000/svg\"><script/></svg>"), 96);
+            Assert.False(UploadContentInspector.Inspect(svg, UploadKind.Image).Ok);
+
+            Assert.False(UploadContentInspector.Inspect(
+                Pad(Encoding.ASCII.GetBytes("GIF89a")), UploadKind.Image).Ok);
+
             Assert.DoesNotContain("image/svg+xml", UploadContentInspector.AllowedImageTypes);
             Assert.DoesNotContain("image/gif", UploadContentInspector.AllowedImageTypes);
-            Assert.Equal(3, UploadContentInspector.AllowedImageTypes.Count);
+        }
+
+        private static byte[] Riff(string form)
+        {
+            var b = new byte[64];
+            Encoding.ASCII.GetBytes("RIFF").CopyTo(b, 0);
+            Encoding.ASCII.GetBytes(form).CopyTo(b, 8);
+            return b;
+        }
+
+        private static byte[] Iso(string brand)
+        {
+            var b = new byte[64];
+            Encoding.ASCII.GetBytes("ftyp").CopyTo(b, 4);
+            Encoding.ASCII.GetBytes(brand).CopyTo(b, 8);
+            return b;
         }
 
         [Fact]

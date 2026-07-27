@@ -174,16 +174,22 @@ builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 
-    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: context.User.Identity?.Name ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
-            factory: partition => new FixedWindowRateLimiterOptions
-            {
-                AutoReplenishment = true,
-                PermitLimit = 100,
-                QueueLimit = 0,
-                Window = TimeSpan.FromMinutes(1)
-            }));
+    // Chained: the general per-caller request budget, plus a concurrency cap that
+    // applies ONLY to upload paths. Chaining (rather than replacing) is what lets
+    // uploads carry an extra, stricter constraint without loosening anything else —
+    // a request must satisfy every limiter in the chain.
+    options.GlobalLimiter = PartitionedRateLimiter.CreateChained(
+        PartitionedRateLimiter.Create<HttpContext, string>(context =>
+            RateLimitPartition.GetFixedWindowLimiter(
+                partitionKey: context.User.Identity?.Name ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
+                factory: partition => new FixedWindowRateLimiterOptions
+                {
+                    AutoReplenishment = true,
+                    PermitLimit = 100,
+                    QueueLimit = 0,
+                    Window = TimeSpan.FromMinutes(1)
+                })),
+        PartitionedRateLimiter.Create<HttpContext, string>(UploadRateLimit.ConcurrencyPartition));
 
     // Stricter policy for auth endpoints (brute-force / OTP abuse protection).
     // Partitioned by client IP so one attacker can't exhaust everyone.
@@ -197,6 +203,11 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0,
                 Window = TimeSpan.FromMinutes(1)
             }));
+
+    // Uploads: far fewer permits than the global budget, because each request may
+    // carry 50 MB. See UploadRateLimit for the reasoning and for the paired
+    // concurrency limiter chained into the global limiter above.
+    options.AddPolicy(UploadRateLimit.PolicyName, UploadRateLimit.RatePartition);
 });
 
 // --- Swagger / OpenAPI Configuration ---

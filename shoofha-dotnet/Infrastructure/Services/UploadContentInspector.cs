@@ -53,15 +53,58 @@ namespace Shoofha.Infrastructure.Services
         public const long MaxImageBytes = 8L * 1024 * 1024;   // 8 MB
         public const long MaxVideoBytes = 50L * 1024 * 1024;  // 50 MB — matches the previous Python cap
 
-        /// <summary>Allowed image content types. `image/svg+xml` is absent by
-        /// design: SVG is an active document (it can carry &lt;script&gt; and
-        /// event handlers), so it must never be accepted as an "image".
-        /// `image/gif` is also absent — the supported set is jpeg/png/webp.</summary>
-        public static readonly IReadOnlySet<string> AllowedImageTypes =
-            new HashSet<string>(StringComparer.Ordinal) { "image/jpeg", "image/png", "image/webp" };
+        /// <summary>
+        /// The single source of truth for what may be stored.
+        ///
+        /// WHY THIS IS A MAP AND NOT A PAIR OF SETS: the previous version declared
+        /// `AllowedImageTypes` / `AllowedVideoTypes` and then never consulted them —
+        /// `DetectFormat` returned hand-written `DetectedMedia` literals, so the
+        /// "allowlist" documented an intention the code did not implement. That is
+        /// the exact defect this class was written to fix in the Python route
+        /// (ALLOWED_*_TYPES defined and unused), reintroduced one level up. A test
+        /// asserting `AllowedImageTypes.Contains("image/png")` would have passed
+        /// while proving nothing about what the endpoint actually accepts.
+        ///
+        /// Now every accepted format is defined exactly once, here, and
+        /// <see cref="DetectFormat"/> can only return an entry from this table.
+        /// Removing a row genuinely removes support for that format.
+        ///
+        /// `image/svg+xml` is absent by design: SVG is an active document (it can
+        /// carry &lt;script&gt; and event handlers), so it must never be accepted as
+        /// an "image". `image/gif` is absent too — the supported set is
+        /// jpeg/png/webp.
+        /// </summary>
+        private static readonly IReadOnlyDictionary<string, DetectedMedia> Allowed =
+            new Dictionary<string, DetectedMedia>(StringComparer.Ordinal)
+            {
+                ["image/jpeg"]      = new("image/jpeg", "jpg", UploadKind.Image),
+                ["image/png"]       = new("image/png", "png", UploadKind.Image),
+                ["image/webp"]      = new("image/webp", "webp", UploadKind.Image),
+                ["video/mp4"]       = new("video/mp4", "mp4", UploadKind.Video),
+                ["video/quicktime"] = new("video/quicktime", "mov", UploadKind.Video),
+                ["video/webm"]      = new("video/webm", "webm", UploadKind.Video),
+            };
 
-        public static readonly IReadOnlySet<string> AllowedVideoTypes =
-            new HashSet<string>(StringComparer.Ordinal) { "video/mp4", "video/quicktime", "video/webm" };
+        /// <summary>Derived from <see cref="Allowed"/>, so these can never drift
+        /// from what the detector will actually return.</summary>
+        public static IReadOnlySet<string> AllowedImageTypes { get; } =
+            BuildTypeSet(UploadKind.Image);
+
+        public static IReadOnlySet<string> AllowedVideoTypes { get; } =
+            BuildTypeSet(UploadKind.Video);
+
+        private static IReadOnlySet<string> BuildTypeSet(UploadKind kind)
+        {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var pair in Allowed)
+                if (pair.Value.Kind == kind) set.Add(pair.Key);
+            return set;
+        }
+
+        /// <summary>Resolves a content type through the allowlist. Returns null —
+        /// never a fabricated default — for anything not listed.</summary>
+        private static DetectedMedia? FromAllowlist(string contentType) =>
+            Allowed.TryGetValue(contentType, out var media) ? media : null;
 
         /// <summary>ISO base-media brands we accept. `qt  ` is QuickTime (.mov);
         /// the rest are mp4 flavours produced by phone cameras.</summary>
@@ -129,34 +172,39 @@ namespace Shoofha.Infrastructure.Services
 
         private static DetectedMedia? DetectFormat(ReadOnlySpan<byte> h)
         {
+            // Each branch identifies bytes, then resolves the answer through the
+            // allowlist. A format whose row is removed from `Allowed` therefore
+            // stops being accepted even though its signature check still matches —
+            // which is what makes the allowlist real rather than decorative.
+
             // JPEG — FF D8 FF
             if (h.Length >= 3 && h[0] == 0xFF && h[1] == 0xD8 && h[2] == 0xFF)
-                return new DetectedMedia("image/jpeg", "jpg", UploadKind.Image);
+                return FromAllowlist("image/jpeg");
 
             // PNG — 89 50 4E 47 0D 0A 1A 0A
             if (h.Length >= 8 &&
                 h[0] == 0x89 && h[1] == 0x50 && h[2] == 0x4E && h[3] == 0x47 &&
                 h[4] == 0x0D && h[5] == 0x0A && h[6] == 0x1A && h[7] == 0x0A)
-                return new DetectedMedia("image/png", "png", UploadKind.Image);
+                return FromAllowlist("image/png");
 
             // WEBP — "RIFF" .... "WEBP"
             if (h.Length >= 12 &&
                 Ascii(h, 0, 4) == "RIFF" && Ascii(h, 8, 4) == "WEBP")
-                return new DetectedMedia("image/webp", "webp", UploadKind.Image);
+                return FromAllowlist("image/webp");
 
             // Matroska / WebM — EBML magic 1A 45 DF A3
             if (h.Length >= 4 &&
                 h[0] == 0x1A && h[1] == 0x45 && h[2] == 0xDF && h[3] == 0xA3)
-                return new DetectedMedia("video/webm", "webm", UploadKind.Video);
+                return FromAllowlist("video/webm");
 
             // ISO base media (mp4 / mov) — "ftyp" at offset 4, brand at offset 8.
             if (h.Length >= 12 && Ascii(h, 4, 4) == "ftyp")
             {
                 var brand = Ascii(h, 8, 4);
                 if (brand == QuickTimeBrand)
-                    return new DetectedMedia("video/quicktime", "mov", UploadKind.Video);
+                    return FromAllowlist("video/quicktime");
                 if (Mp4Brands.Contains(brand))
-                    return new DetectedMedia("video/mp4", "mp4", UploadKind.Video);
+                    return FromAllowlist("video/mp4");
 
                 // An ISO-BMFF container with a brand we do not recognise is
                 // rejected rather than assumed to be mp4.
