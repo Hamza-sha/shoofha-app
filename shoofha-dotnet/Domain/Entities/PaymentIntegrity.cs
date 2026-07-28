@@ -86,7 +86,7 @@ namespace Shoofha.Domain.Entities
     public class IdempotencyRecord
     {
         /// <summary>Surrogate key. The real uniqueness constraint is
-        /// (AccountId, Key) — see the model configuration.</summary>
+        /// (AccountId, Key, Endpoint) — see the model configuration.</summary>
         public string Id { get; set; } = Guid.NewGuid().ToString();
 
         /// <summary>The account the key belongs to. Part of the unique constraint,

@@ -228,7 +228,19 @@ electronicPaymentsEnabled = false   ← current, correct
       idempotency and refund tracking do not exist until it runs
 - [ ] **Partial-refund restock policy decided by the owner**
 - [ ] **Inventory restoration verified against a real payment lifecycle**
+- [ ] **`Product.Stock` concurrency control** (gate P14, added 2026-07-28) —
+      row-level locking (`SELECT ... FOR UPDATE`) or an EF concurrency token /
+      row version, so concurrent terminal payment events cannot restore
+      inventory twice
+- [ ] **Idempotency claim lease exceeds payment-operation time** (gate P15,
+      added 2026-07-28) — `Idempotency:ClaimLeaseSeconds` (default **60s**) must
+      exceed the longest downstream Stripe operation; approve 120–180s or
+      enforce a shorter Stripe timeout
 - [ ] Owner explicitly approves enabling the gate
+
+The two 2026-07-28 items are **not merge blockers while electronic payments
+remain disabled**; they are **mandatory blockers before electronic payment
+activation** — see `RELEASE_GATES.md` §4.
 
 **No key of any kind was requested, printed, or stored while producing this
 report. All Stripe configuration comes from environment/secret configuration.**

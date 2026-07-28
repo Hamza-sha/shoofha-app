@@ -89,6 +89,13 @@ is satisfied. See `PAYMENT_READINESS_REPORT.md`.
 | P11 | **Inventory restoration verified end-to-end** | **BLOCKED** | mechanism implemented and unit-tested, but never exercised against a real payment lifecycle (depends on P4) |
 | P12 | **Partial-refund restock policy decided** | **BLOCKED — OWNER** | = B12 |
 | P13 | **Migration B10 applied to the target database** | **PENDING — DEPLOYMENT** | dedup and refund tracking do not exist until it runs |
+| P14 | **`Product.Stock` concurrency control** | **BLOCKED** | Before electronic payments are enabled, `Product.Stock` must have either a PostgreSQL row-level locking strategy (`SELECT ... FOR UPDATE`) or an EF concurrency token / row version, so two concurrent terminal payment events for the same order (e.g. a payment-failure webhook racing a cancellation) cannot each read the same stock value and restore inventory twice. `Order.StockRestoredAt` makes restoration idempotent per order but is itself read-then-written, so it does not close the concurrent-read window on its own. CLAUDE.md already mandates a stock concurrency token. Added 2026-07-28 |
+| P15 | **Idempotency claim lease exceeds payment-operation time** | **BLOCKED — OWNER** | Before electronic payments are enabled, `Idempotency:ClaimLeaseSeconds` must exceed the maximum downstream payment-operation timeout. The current default lease is **60 seconds** (`IdempotencyOptions.DefaultClaimLease`) while a Stripe call has no explicit timeout override (readiness row 19) and may run longer — a claim expiring mid-operation lets a retry reacquire the key and execute the payment action a second time. Require an owner-approved value such as **120–180 seconds**, or a shorter enforced Stripe timeout that keeps the lease strictly the larger bound. Added 2026-07-28 |
+
+**Classification of P14 and P15:** neither is a merge blocker while
+`electronicPaymentsEnabled` remains `false` — COD does not exercise these paths
+at payment-event concurrency. Both are **mandatory blockers before electronic
+payment activation**, like every other gate in this table.
 
 ### Already satisfied — corrected 2026-07-27
 
