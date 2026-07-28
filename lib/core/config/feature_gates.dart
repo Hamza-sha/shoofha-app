@@ -54,19 +54,31 @@ class FeatureGates {
 
   /// Card / Visa / electronic payment.
   ///
-  /// **Disabled.** The payment cycle is incomplete, not merely unconfigured:
-  /// `StripeService.presentPaymentSheet` posts to `/orders/create-payment-intent`,
-  /// which does not exist on the .NET API, and the .NET intent branch keys off
-  /// `payment_method == "card"` while the client sends `"stripe"`. Currency is
-  /// also hardcoded `usd` while prices are JOD.
+  /// **Disabled.** The payment cycle is incomplete.
   ///
-  /// Server-side backstop: no such route exists, so the call fails regardless
-  /// of this gate. The gate exists so the user is told plainly instead of
-  /// tapping a button that silently does nothing.
+  /// Two defects this comment previously described are now FIXED and are listed
+  /// here so nobody re-fixes them:
+  ///  - The .NET side no longer hardcodes `usd`. `OrdersController` derives the
+  ///    amount and currency from `order.Currency` via `PaymentCurrency`, which
+  ///    also handles JOD as a **three**-decimal currency (1 JOD = 1000 fils).
+  ///  - The `"stripe"` vs `"card"` vocabulary mismatch is gone. `PaymentMethods`
+  ///    normalises `stripe`/`card`/`cod`/`cash_on_delivery`, and an unrecognised
+  ///    value is rejected rather than defaulted.
   ///
-  /// Launch condition (Phase 3): route implemented, currency verified for JOD,
-  /// webhook signature enforced with a real secret, and a valid publishable key
-  /// supplied at build time (`hasValidStripeKey`).
+  /// What is STILL missing (see docs/release/RELEASE_GATES.md §4):
+  ///  - `StripeService.presentPaymentSheet` posts to
+  ///    `/orders/create-payment-intent`, which does not exist on the .NET API —
+  ///    the intent is created inline by `POST /orders`. The contract must be
+  ///    reconciled either way; it is an owner decision.
+  ///  - The Stripe account's ability to present **JOD** is unverified.
+  ///  - A total-rounding policy for Stripe's multiple-of-10-fils rule is undecided.
+  ///  - No outbound refund/cancel endpoint exists.
+  ///  - Money columns are still `double`, not `decimal`.
+  ///
+  /// Server-side backstop: `Stripe:SecretKey` is unset, so `OrdersController`
+  /// rolls the order back and returns 503 rather than creating an intent. The
+  /// gate exists so the user is told plainly instead of tapping a button that
+  /// silently does nothing.
   static const bool electronicPaymentsEnabled = false;
 
   /// Cash on delivery — the only supported payment path today.

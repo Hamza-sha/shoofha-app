@@ -117,7 +117,8 @@ namespace Shoofha.Tests
 
         // ---------------- Orders ----------------
         private static OrdersController Orders(ApplicationDbContext db, IAccountContext ctx) =>
-            new(db, new ConfigurationBuilder().Build(), ctx);
+            new(db, new ConfigurationBuilder().Build(), ctx,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<OrdersController>.Instance);
 
         [Fact]
         public async Task Order_sets_BuyerAccountId_and_snapshots()

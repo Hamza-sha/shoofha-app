@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -56,11 +58,46 @@ namespace Shoofha.Tests
         public Task<ExternalIdentity?> VerifyFirebaseAsync(string idToken) => Task.FromResult(Firebase);
     }
 
+    /// <summary>
+    /// In-memory stand-in for object storage. Records what was written so upload
+    /// tests can assert on the generated object key and the SERVER-DETECTED
+    /// content type without touching a real bucket.
+    /// </summary>
     public class FakeStorage : IStorageService
     {
+        /// <summary>Flip to false to exercise the fail-closed
+        /// STORAGE_NOT_CONFIGURED path.</summary>
+        public bool Configured = true;
+
+        /// <summary>Set to throw from UploadObjectAsync, to exercise rollback and
+        /// the "never fabricate a URL on failure" behaviour.</summary>
+        public Exception? UploadThrows;
+
+        public readonly List<(string Key, string ContentType, long Length)> Uploaded = new();
+        public readonly List<string> Deleted = new();
+
+        public bool IsConfigured => Configured;
+
+        public string PublicUrlFor(string objectKey) => $"https://cdn.test/{objectKey}";
+
         public Task<string> UploadFileAsync(Stream fileStream, string fileName, string contentType)
             => Task.FromResult($"/uploads/{fileName}");
+
         public Task DeleteFileAsync(string fileUrl) => Task.CompletedTask;
+
+        public Task<string> UploadObjectAsync(
+            Stream content, string objectKey, string contentType, CancellationToken cancellationToken = default)
+        {
+            if (UploadThrows != null) throw UploadThrows;
+            Uploaded.Add((objectKey, contentType, content.Length));
+            return Task.FromResult(PublicUrlFor(objectKey));
+        }
+
+        public Task DeleteObjectAsync(string objectKey, CancellationToken cancellationToken = default)
+        {
+            Deleted.Add(objectKey);
+            return Task.CompletedTask;
+        }
     }
 
     public static class TestDb

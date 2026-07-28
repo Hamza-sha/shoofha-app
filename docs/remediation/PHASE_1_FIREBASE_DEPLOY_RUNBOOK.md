@@ -1,7 +1,52 @@
 # Phase 1 — Firebase Rules Deployment Runbook
 
-**Status: BLOCKED — three preconditions must be cleared by the owner before deployment.**
-See [§A.1 Blockers](#a1-blockers-must-clear-first). Nothing in this document has been executed.
+## ✅ STATUS: EXECUTED AND COMPLETE — this runbook is now a historical record
+
+**The deployment described in this document has been carried out successfully.**
+The "BLOCKED" status and the three preconditions below are **closed**. Every
+"has not been verified" / "must clear first" statement in the rest of this
+document is **historical** and describes the state *before* the rollout.
+
+| Item | Verified outcome |
+| --- | --- |
+| Firestore rules | **deployed to `shoofha-d4705`** and **verified in the Firebase Console** |
+| Storage rules | **deployed** and **verified in the Firebase Console** |
+| Default Storage bucket | **`shoofha-d4705.firebasestorage.app`** — confirmed |
+| Additional Storage buckets | **none found** |
+| BLOCKER 1 — CLI authentication | **CLOSED** |
+| BLOCKER 2 — live rulesets verified/backed up | **CLOSED** |
+| BLOCKER 3 — bucket verification | **CLOSED** |
+| Flutter security tests | **36 / 36 passed** |
+| Emulator rules tests | **53 / 53 passed** |
+| Live unprivileged Client SDK smoke tests | **13 / 13 passed** |
+| Public product image reads | still work |
+| Cross-user Firestore reads | denied |
+| Chats / conversations / messages / notifications | contained |
+| Direct Storage writes (stores, products, reels, avatars, chat) | denied |
+
+**Because BLOCKER 3 is closed, the `…appspot.com` value in the *web* block of
+`firebase_options.dart` is confirmed to be a stale/placeholder entry rather than
+a second live bucket.**
+
+Still outstanding, unchanged by the rollout:
+
+* **No application build has been released.**
+* **The Anonymous Auth provider is still enabled** — see
+  [`../runbooks/ANONYMOUS_PROVIDER_DISABLE_RUNBOOK.md`](../runbooks/ANONYMOUS_PROVIDER_DISABLE_RUNBOOK.md).
+* **No Firebase user was deleted and no token was revoked.**
+* The service-account key has **not** been rotated.
+
+> The live rules are now **security controls**. Do not weaken them. Re-deploying
+> is only appropriate if a newly discovered security defect requires it, and then
+> only with explicit owner approval.
+
+---
+
+<details>
+<summary><strong>Historical pre-deployment content (retained for the audit trail)</strong></summary>
+
+**Original status at time of writing: BLOCKED — three preconditions must be cleared by the owner before deployment.**
+See [§A.1 Blockers](#a1-blockers-must-clear-first). Nothing in this document had been executed at that point.
 
 | | |
 |---|---|
@@ -523,3 +568,17 @@ This document is **preparation only**. During Phase 1.1:
 so this document makes **no verified claim** about what the live Firebase project is currently
 serving. Statements about exposure are conditional on the live rules still matching the baseline
 repository rules — which is exactly what BLOCKER 2 exists to determine.
+
+</details>
+
+---
+
+## Outcome (post-execution)
+
+The historical section above has been **superseded**. BLOCKER 2 was resolved by
+the actual rollout: the live rulesets **were** inspected and verified in the
+Firebase Console, and the fail-closed rules are now live in `shoofha-d4705`.
+BLOCKER 3 was resolved likewise — the default bucket is
+`shoofha-d4705.firebasestorage.app` and no additional bucket exists.
+
+See the status table at the top of this document for the verified outcome.

@@ -1,0 +1,380 @@
+# Shoofha — validation workflow (NON-DEPLOYING)
+#
+# This workflow validates. It NEVER deploys.
+#
+# There are deliberately no steps for: firebase deploy, Play Store, App Store,
+# Docker registry push, hosting, or any cloud deployment. It also never needs a
+# production secret: every job runs against local emulators, in-memory
+# databases, or local test fixtures.
+#
+# See docs/release/RELEASE_GATES.md for how these jobs map to release gates.
+
+name: validate
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: ['**']
+  workflow_dispatch:
+
+# Least privilege: the workflow only reads the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.35.5'
+  DOTNET_VERSION: '8.0.x'
+  NODE_VERSION: '20'
+
+jobs:
+  # ════════════════════════════════════════════════════════════════
+  #  Flutter
+  # ════════════════════════════════════════════════════════════════
+  flutter:
+    name: Flutter — analyze & test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: flutter pub get
+        run: flutter pub get
+
+      - name: flutter analyze
+        # Baseline at the time of writing: 13 issues, all `info`, 0 errors and
+        # 0 warnings. `--fatal-warnings` therefore holds that line without
+        # requiring the remaining info-level lint debt to be cleared first, and
+        # any NEW warning or error fails the build.
+        run: flutter analyze --fatal-warnings
+
+      - name: flutter test (full suite)
+        run: flutter test --reporter expanded
+
+      - name: flutter test (security suite)
+        # Run explicitly as well as via the full suite: these are the
+        # containment guards, and a failure here must be unmistakable in the
+        # job log rather than buried among all other tests.
+        run: flutter test test/security/ --reporter expanded
+
+      - name: Assert generated plugin files are unchanged
+        # `flutter pub get` regenerates the platform plugin registrant files. A
+        # stale committed registrant is a real problem worth failing on.
+        #
+        # Tests for a CONTENT change (`git diff --numstat`), not for a dirty
+        # status. On a developer machine with core.autocrlf=true and no
+        # .gitattributes — which is this repository's situation on Windows —
+        # pub get rewrites those files with CRLF and `git status` reports them
+        # modified while `git diff` shows no textual difference at all. Keying
+        # the gate on status would fail for a line-ending artifact and teach
+        # everyone to ignore it.
+        run: |
+          CHANGED="$(git diff --numstat)"
+          UNTRACKED="$(git ls-files --others --exclude-standard)"
+          if [ -n "$CHANGED" ] || [ -n "$UNTRACKED" ]; then
+            echo "::error::Working tree changed after pub get / test."
+            [ -n "$CHANGED" ] && { echo "Modified:"; git diff --stat; git diff; }
+            [ -n "$UNTRACKED" ] && { echo "Untracked:"; echo "$UNTRACKED"; }
+            exit 1
+          fi
+          echo "OK — no content change and no new untracked files."
+
+  # ════════════════════════════════════════════════════════════════
+  #  Firebase security rules (emulator only — never touches the live project)
+  # ════════════════════════════════════════════════════════════════
+  firebase-rules:
+    name: Firebase rules — emulator tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: firebase-tests/package-lock.json
+
+      - uses: actions/setup-java@v4
+        # The Firestore and Storage emulators are JVM processes.
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: npm ci
+        working-directory: firebase-tests
+        run: npm ci
+
+      - name: npm test (rules against local emulators)
+        working-directory: firebase-tests
+        run: npm test
+
+      - name: Dependency audit (report only, never fails the build)
+        working-directory: firebase-tests
+        # These are devDependencies for a test harness that ships in no
+        # artifact, so an advisory here is not a release blocker. Reported for
+        # visibility. `npm audit fix --force` is FORBIDDEN — it would install a
+        # breaking major of vitest.
+        run: npm audit --audit-level=critical --json > npm-audit.json || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: npm-audit-report
+          path: firebase-tests/npm-audit.json
+          retention-days: 14
+
+  # ════════════════════════════════════════════════════════════════
+  #  .NET 8
+  # ════════════════════════════════════════════════════════════════
+  dotnet:
+    name: .NET 8 — build & test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          # Pinned to 8.x on purpose. The projects target net8.0, and pinning
+          # here keeps CI authoritative regardless of what SDK a developer
+          # machine happens to have installed.
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Confirm the SDK is .NET 8
+        run: |
+          dotnet --info
+          SDK="$(dotnet --version)"
+          case "$SDK" in
+            8.*) echo "SDK $SDK OK" ;;
+            *)   echo "::error::Expected a .NET 8 SDK, got $SDK"; exit 1 ;;
+          esac
+
+      - name: dotnet restore
+        run: |
+          dotnet restore shoofha-dotnet/Shoofha.WebApi.csproj
+          dotnet restore shoofha-dotnet.Tests/Shoofha.Tests.csproj
+
+      - name: dotnet build
+        run: dotnet build shoofha-dotnet/Shoofha.WebApi.csproj --no-restore
+
+      - name: dotnet test
+        # SignalREndToEndTests spins up the full host via WebApplicationFactory,
+        # which pulls in Hangfire's PostgreSQL storage and requires a live
+        # database. It is excluded here rather than reported as a failure,
+        # because it tests infrastructure availability, not application code.
+        # It must be run in an environment that has PostgreSQL — see
+        # docs/release/RELEASE_GATES.md.
+        run: |
+          dotnet test shoofha-dotnet.Tests/Shoofha.Tests.csproj \
+            --no-restore \
+            --filter "FullyQualifiedName!~SignalREndToEndTests" \
+            --logger "trx;LogFileName=dotnet-tests.trx" \
+            --results-directory TestResults
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dotnet-test-results
+          path: TestResults/
+          retention-days: 14
+
+  # ════════════════════════════════════════════════════════════════
+  #  Security invariants
+  # ════════════════════════════════════════════════════════════════
+  security:
+    name: Security — secrets & containment invariants
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history so the secret scan can inspect past commits, not just
+          # the current tree.
+          fetch-depth: 0
+
+      - name: No credential files are tracked
+        run: |
+          set -euo pipefail
+          FOUND=$(git ls-files \
+            | grep -Ei '(^|/)(firebase-service-account\.json|.*firebase-adminsdk.*\.json|key\.properties)$|\.(jks|keystore|p12|pem)$|(^|/)\.env$' \
+            || true)
+          if [ -n "$FOUND" ]; then
+            echo "::error::Credential-shaped files are tracked in git:"
+            echo "$FOUND"
+            exit 1
+          fi
+          echo "OK — no tracked credential files."
+
+      - name: No credential file was ever committed (history scan)
+        run: |
+          set -euo pipefail
+          FOUND=$(git log --all --diff-filter=A --name-only --pretty=format: \
+            | sort -u \
+            | grep -Ei 'firebase-adminsdk|firebase-service-account|\.(p12|pem|jks|keystore)$' \
+            || true)
+          if [ -n "$FOUND" ]; then
+            echo "::error::A credential file appears in git history:"
+            echo "$FOUND"
+            exit 1
+          fi
+          echo "OK — no credential in history."
+
+      - name: No live secret literals in source
+        run: |
+          set -euo pipefail
+          # Real Stripe live/secret key shapes and Google API keys. Restricted
+          # to source trees so documentation describing these patterns does not
+          # trip the check.
+          FOUND=$(grep -rInE '(sk_live_|rk_live_|sk_test_[A-Za-z0-9]{20,}|whsec_[A-Za-z0-9]{20,})' \
+            lib shoofha-dotnet shoofha-dotnet.Tests backend firebase-tests \
+            --include='*.dart' --include='*.cs' --include='*.py' --include='*.js' \
+            || true)
+          if [ -n "$FOUND" ]; then
+            echo "::error::A secret-shaped literal appears in source:"
+            echo "$FOUND"
+            exit 1
+          fi
+          echo "OK — no secret literals."
+
+      - name: No placeholder secrets presented as working config
+        run: |
+          set -euo pipefail
+          # Comment lines are excluded by matching on the first non-space
+          # characters. Several of these strings are legitimately *named* in
+          # comments that explain why the placeholder was removed, and that
+          # documentation must not fail the build.
+          FOUND=$(grep -rInE '(pk_test_placeholder|sk_test_placeholder|whsec_placeholder|mock_fcm_access_token)' \
+            lib shoofha-dotnet backend \
+            --include='*.dart' --include='*.cs' --include='*.py' \
+            | grep -vE ':[0-9]+:[[:space:]]*(///?|#|\*|/\*)' \
+            || true)
+          if [ -n "$FOUND" ]; then
+            echo "::error::Placeholder secret used as configuration:"
+            echo "$FOUND"
+            exit 1
+          fi
+          echo "OK — no placeholder secrets in use."
+
+      - name: No anonymous Firebase sign-in in application source
+        run: |
+          set -euo pipefail
+          # Strip // comments so the documented explanation of the removal does
+          # not count as a usage.
+          FOUND=$(find lib -name '*.dart' -print0 \
+            | xargs -0 -r sed 's://.*::' \
+            | grep -n 'signInAnonymously' || true)
+          if [ -n "$FOUND" ]; then
+            echo "::error::signInAnonymously found in lib/ — this re-opens P0-SEC-002."
+            exit 1
+          fi
+          echo "OK — no anonymous sign-in."
+
+      - name: No password mirroring into Firebase Auth
+        run: |
+          set -euo pipefail
+          FOUND=$(find lib -name '*.dart' -print0 \
+            | xargs -0 -r sed 's://.*::' \
+            | grep -nE 'createUserWithEmailAndPassword|signInWithEmailAndPassword' || true)
+          if [ -n "$FOUND" ]; then
+            echo "::error::Password mirroring reintroduced — the backend must be the only password store."
+            exit 1
+          fi
+          echo "OK — single password store."
+
+      - name: Firestore rules retain fail-closed statements
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+
+          # A broad "any signed-in user" read/write rule must never return.
+          if grep -nE 'allow[[:space:]]+(read|write|read[[:space:]]*,[[:space:]]*write)[[:space:]]*:[[:space:]]*if[[:space:]]+request\.auth[[:space:]]*!=[[:space:]]*null' firestore.rules storage.rules; then
+            fail "A broad 'request.auth != null' rule is present."
+          fi
+
+          grep -q 'match /{document=\*\*}' firestore.rules || fail "firestore.rules lost its catch-all match."
+          for c in chats conversations notifications; do
+            grep -q "match /$c/" firestore.rules || fail "firestore.rules lost the $c containment block."
+          done
+
+          # Each contained collection must still deny.
+          [ "$(grep -c 'allow read, write: if false' firestore.rules)" -ge 4 ] \
+            || fail "firestore.rules has fewer deny-all statements than expected."
+
+          echo "OK — Firestore rules still fail closed."
+
+      - name: Storage rules retain fail-closed statements
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+
+          grep -q 'match /{allPaths=\*\*}' storage.rules || fail "storage.rules lost its catch-all match."
+          for p in stores products reels avatars chat; do
+            grep -q "match /$p/" storage.rules || fail "storage.rules lost the $p block."
+          done
+
+          # Writes must be denied everywhere. Collect every line granting write
+          # and assert each one denies. Done by filtering rather than a negative
+          # lookahead, because `grep -E` is POSIX ERE and has no `(?!...)`.
+          OFFENDERS=$(grep -nE 'allow[[:space:]].*write[[:space:]]*:' storage.rules \
+            | grep -v 'if false' || true)
+          if [ -n "$OFFENDERS" ]; then
+            echo "$OFFENDERS"
+            fail "storage.rules grants a write that is not 'if false'."
+          fi
+          grep -q 'match /chat/' storage.rules || fail "chat containment missing."
+
+          echo "OK — Storage rules still fail closed."
+
+      - name: Payment feature gate is closed
+        run: |
+          set -euo pipefail
+          if ! grep -qE 'electronicPaymentsEnabled[[:space:]]*=[[:space:]]*false' lib/core/config/feature_gates.dart; then
+            echo "::error::electronicPaymentsEnabled is not false. Enabling card payments requires owner approval and every gate in docs/remediation/PAYMENT_READINESS_REPORT.md."
+            exit 1
+          fi
+          # COD must stay enabled.
+          grep -qE 'cashOnDeliveryEnabled[[:space:]]*=[[:space:]]*true' lib/core/config/feature_gates.dart \
+            || { echo "::error::cashOnDeliveryEnabled is not true — COD must be preserved."; exit 1; }
+          echo "OK — card payments gated off, COD preserved."
+
+      - name: App Check enforcement is not silently enabled
+        run: |
+          set -euo pipefail
+          # Defaults live in AppCheckOptions. Enabling enforcement is an owner
+          # decision made through configuration, never a code default.
+          grep -qE 'Enforce[[:space:]]*\{[[:space:]]*get;[[:space:]]*set;[[:space:]]*\}[[:space:]]*=[[:space:]]*false' \
+            shoofha-dotnet/Infrastructure/Services/AppCheckOptions.cs \
+            || { echo "::error::AppCheckOptions.Enforce no longer defaults to false."; exit 1; }
+          echo "OK — App Check defaults inert."
+
+  # ════════════════════════════════════════════════════════════════
+  #  Summary gate
+  # ════════════════════════════════════════════════════════════════
+  validate:
+    name: All gates passed
+    runs-on: ubuntu-latest
+    needs: [flutter, firebase-rules, dotnet, security]
+    if: always()
+    steps:
+      - name: Fail if any gate failed
+        run: |
+          RESULTS="${{ needs.flutter.result }} ${{ needs.firebase-rules.result }} ${{ needs.dotnet.result }} ${{ needs.security.result }}"
+          echo "Results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "::error::A validation gate did not pass."
+              exit 1
+            fi
+          done
+          echo "All validation gates passed. NOTE: this workflow does not deploy."

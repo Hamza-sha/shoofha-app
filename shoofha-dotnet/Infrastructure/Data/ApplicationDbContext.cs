@@ -44,9 +44,99 @@ namespace Shoofha.Infrastructure.Data
         public DbSet<ExperimentAssignment> ExperimentAssignments { get; set; } = null!;
         public DbSet<FeedRequestLog> FeedRequestLogs { get; set; } = null!;
 
+        /// <summary>Stripe events this deployment has claimed. The unique primary
+        /// key IS the deduplication guarantee — see ProcessedWebhookEvent.</summary>
+        public DbSet<ProcessedWebhookEvent> ProcessedWebhookEvents { get; set; } = null!;
+
+        /// <summary>Persisted results for `Idempotency-Key` requests.</summary>
+        public DbSet<IdempotencyRecord> IdempotencyRecords { get; set; } = null!;
+
+        /// <summary>Objects this deployment stored, and what each was authorized to
+        /// be. A client-supplied media URL is only accepted if it resolves here.</summary>
+        public DbSet<UploadReference> UploadReferences { get; set; } = null!;
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+
+            // ── Payment integrity ─────────────────────────────────────────
+
+            modelBuilder.Entity<ProcessedWebhookEvent>(entity =>
+            {
+                // The Stripe event id is the key. A duplicate delivery cannot
+                // insert a second row, whatever the application does or how many
+                // instances race — that is the property Redis could not provide.
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Id).HasMaxLength(255);
+                entity.Property(e => e.EventType).HasMaxLength(100);
+
+                // Reacquiring an abandoned claim is a conditional UPDATE guarded by
+                // this token, so two instances that both judge a claim stale cannot
+                // both process the event.
+                entity.Property(e => e.ClaimToken).HasMaxLength(64).IsConcurrencyToken();
+
+                entity.HasIndex(e => e.ClaimedAt);
+
+                // Stale-claim sweeps and retention both filter on completion.
+                entity.HasIndex(e => e.CompletedAt);
+            });
+
+            modelBuilder.Entity<IdempotencyRecord>(entity =>
+            {
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.AccountId).HasMaxLength(64);
+                entity.Property(e => e.Key).HasMaxLength(255);
+                entity.Property(e => e.Endpoint).HasMaxLength(200);
+                entity.Property(e => e.RequestHash).HasMaxLength(64);
+                entity.Property(e => e.Status).HasMaxLength(20);
+
+                // The concurrency token is what makes reacquiring a stale claim a
+                // single conditional UPDATE: EF puts the ORIGINAL value in the WHERE
+                // clause, so two instances that both judge a claim stale cannot both
+                // succeed — the loser gets zero rows affected and stands down.
+                entity.Property(e => e.ClaimToken).HasMaxLength(64).IsConcurrencyToken();
+
+                // Scoped per account: two accounts may use the same key string
+                // without colliding, and one account cannot reach another's stored
+                // response by guessing a key.
+                //
+                // This unique index is ALSO the concurrency guarantee. The claim row
+                // is inserted BEFORE the action runs, so two simultaneous requests
+                // carrying the same key both attempt the insert and the database
+                // admits exactly one. That is a storage property, not an application
+                // timing assumption, so it holds across instances and restarts.
+                entity.HasIndex(e => new { e.AccountId, e.Key, e.Endpoint }).IsUnique();
+                entity.HasIndex(e => e.CreatedAt);
+
+                // Retention and stale-claim sweeps both scan on these.
+                entity.HasIndex(e => e.ClaimedAt);
+                entity.HasIndex(e => new { e.Status, e.ClaimedAt });
+            });
+
+            modelBuilder.Entity<UploadReference>(entity =>
+            {
+                entity.HasKey(u => u.ObjectKey);
+                entity.Property(u => u.ObjectKey).HasMaxLength(512);
+                entity.Property(u => u.Url).HasMaxLength(1024);
+                entity.Property(u => u.AccountId).HasMaxLength(64);
+                entity.Property(u => u.Purpose).HasMaxLength(64);
+                entity.Property(u => u.ContentType).HasMaxLength(128);
+
+                // The review path is handed a URL and has to resolve it back to the
+                // authorization that produced it. Without this index that lookup is
+                // a sequential scan on every review write.
+                entity.HasIndex(u => u.Url);
+
+                entity.HasIndex(u => new { u.AccountId, u.Purpose });
+                entity.HasIndex(u => u.CreatedAt);
+            });
+
+            modelBuilder.Entity<Order>(entity =>
+            {
+                // Refund reconciliation is by intent id; without an index every
+                // refund webhook is a sequential scan of the orders table.
+                entity.HasIndex(o => o.StripePaymentIntentId);
+            });
 
             // User Configurations
             modelBuilder.Entity<User>(entity =>

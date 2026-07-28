@@ -150,83 +150,51 @@ class FirebaseAuthService {
     return await _auth.signInWithCredential(credential);
   }
 
-  /// Mirror a backend email signup into Firebase Auth so the user shows up
-  /// with their real email in the Firebase console (instead of "anonymous").
-  ///
-  /// Three cases:
-  ///   1. Email is brand new → create Firebase user.
-  ///   2. Email already exists in Firebase → sign in with the same password.
-  ///      (Useful when the same account survived a backend DB reset.)
-  ///   3. Sign-in fails (wrong password / disabled) → swallow the error.
-  ///      We never want a Firebase mismatch to block the backend signup,
-  ///      since the backend is the source of truth for user identity.
-  ///
-  /// The current Firebase session (e.g. anonymous) is replaced — that's
-  /// what we want, since the new email user is the "real" identity.
-  static Future<void> mirrorEmailSignup({
-    required String email,
-    required String password,
-    String? displayName,
-  }) async {
-    try {
-      // Sign out first so a stale anonymous UID doesn't sit alongside.
-      if (_auth.currentUser?.isAnonymous ?? false) {
-        await _auth.signOut();
-      }
-      try {
-        final cred = await _auth.createUserWithEmailAndPassword(
-          email: email,
-          password: password,
-        );
-        if (displayName != null && displayName.isNotEmpty) {
-          await cred.user?.updateDisplayName(displayName);
-        }
-        debugPrint('Firebase: created email user ${cred.user?.uid}');
-      } on FirebaseAuthException catch (e) {
-        if (e.code == 'email-already-in-use') {
-          // Another account exists with this email — try signing in instead
-          // (covers the case where backend DB was wiped but Firebase wasn't).
-          await _auth.signInWithEmailAndPassword(email: email, password: password);
-          debugPrint('Firebase: signed in to existing email user');
-        } else {
-          rethrow;
-        }
-      }
-    } catch (e) {
-      // Non-fatal — backend signup already succeeded, and the backend is the
-      // source of truth for identity. Log and move on.
-      //
-      // There is deliberately NO anonymous-sign-in fallback here (P0-SEC-002):
-      // nothing in the app depends on an ambient Firebase session any more.
-      debugPrint('Firebase email mirror failed: $e');
-    }
-  }
-
-  /// Mirror a backend email login into Firebase Auth — same idea as
-  /// [mirrorEmailSignup] but for the login path. If Firebase doesn't have
-  /// this account yet (legacy users created before the mirror existed),
-  /// create it on the fly.
-  static Future<void> mirrorEmailLogin({
-    required String email,
-    required String password,
-  }) async {
-    try {
-      if (_auth.currentUser?.isAnonymous ?? false) {
-        await _auth.signOut();
-      }
-      try {
-        await _auth.signInWithEmailAndPassword(email: email, password: password);
-      } on FirebaseAuthException catch (e) {
-        if (e.code == 'user-not-found') {
-          // Legacy backend user — create the Firebase mirror now.
-          await _auth.createUserWithEmailAndPassword(email: email, password: password);
-        } else {
-          rethrow;
-        }
-      }
-    } catch (e) {
-      // See mirrorEmailSignup — no anonymous fallback (P0-SEC-002).
-      debugPrint('Firebase email login mirror failed: $e');
-    }
-  }
+  // ══════════════════════════════════════════════════════════════════
+  //  NOTE(P1-AUTH-MIRROR): password mirroring was REMOVED deliberately.
+  //
+  //  `mirrorEmailSignup()` and `mirrorEmailLogin()` used to take the user's
+  //  RAW PASSWORD — the same one just sent to the backend — and replay it
+  //  into Firebase Auth via createUserWithEmailAndPassword /
+  //  signInWithEmailAndPassword. That gave the product two independent
+  //  password stores for one account, with all the usual consequences:
+  //
+  //    * the same secret was transmitted to and stored by two providers;
+  //    * both mirror calls swallowed every failure (`catch { debugPrint }`),
+  //      so the two stores could silently diverge and nothing would notice;
+  //    * a backend password change did not propagate, leaving Firebase
+  //      holding an old password indefinitely — a credential the user
+  //      believed they had rotated;
+  //    * the signup path logged `cred.user?.uid`, putting a UID in a log;
+  //    * fire-and-forget invocation meant the network call outlived the
+  //      screen with no way to surface or retry a failure.
+  //
+  //  WHY REMOVAL IS SUFFICIENT, rather than replacing it with custom tokens:
+  //  the mirror existed only so users would "show up with their real email in
+  //  the Firebase console instead of Anonymous" — a console cosmetic, stated
+  //  as such in the original comment. Nothing functional needed it. Verified
+  //  feature by feature:
+  //
+  //    Firestore chat        contained (rules deny; firebaseChatEnabled=false)
+  //    Storage writes        denied by storage.rules; reads are public
+  //    FCM / push            needs an FCM token, not a Firebase Auth session
+  //    Analytics/Crashlytics no Firebase Auth requirement
+  //    App Check             attests the app, unrelated to user identity
+  //    Phone OTP            already a real federated Firebase identity
+  //    Google sign-in       already federated
+  //
+  //  So there is no feature to preserve and nothing to re-establish. If a
+  //  future feature genuinely needs a Firebase identity carrying the backend
+  //  account, the correct mechanism is a .NET-minted CUSTOM TOKEN whose uid IS
+  //  the backend UUID (see docs/architecture/CHAT_IDENTITY_ADR.md) — never a
+  //  copy of the user's password.
+  //
+  //  Guard: test/security/no_password_mirroring_test.dart fails if
+  //  createUserWithEmailAndPassword or signInWithEmailAndPassword reappears
+  //  anywhere in lib/.
+  //
+  //  Firebase users created by the OLD mirror still exist. Deleting them is an
+  //  owner decision and is NOT performed here — see
+  //  docs/architecture/AUTH_IDENTITY_TARGET_STATE.md.
+  // ══════════════════════════════════════════════════════════════════
 }

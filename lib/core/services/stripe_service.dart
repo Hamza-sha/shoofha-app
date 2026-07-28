@@ -88,7 +88,16 @@ class StripeService {
     }
 
     try {
-      // 1. Create payment intent on backend
+      // 1. Create payment intent on backend.
+      //
+      // UNRESOLVED CONTRACT (release gate P1): this route does NOT exist on the
+      // .NET API. The intent is created inline by `POST /orders` when
+      // payment_method is card, and its client_secret comes back on
+      // OrderResponseDto. Reconciling the two is an owner decision — either this
+      // client switches to POST /orders, or the server grows this endpoint — so
+      // it is deliberately NOT changed unilaterally here.
+      //
+      // Unreachable today: the gate above throws before this line.
       final res = await ApiClient.post('/orders/create-payment-intent', body: {
         'store_id': storeId,
         'items': items,

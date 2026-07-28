@@ -8,7 +8,6 @@ import 'package:shoofha/core/localization/app_localizations.dart';
 import 'package:shoofha/features/settings/application/settings_controller.dart';
 import 'package:shoofha/core/auth/guest_guard.dart';
 import 'package:shoofha/features/accounts/presentation/widgets/account_switcher_sheet.dart';
-import 'package:shoofha/features/accounts/presentation/screens/manage_accounts_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});

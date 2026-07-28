@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shoofha/core/theme/design_system.dart';
 import 'package:shoofha/core/widgets/shoofha_buttons.dart';
 import 'package:shoofha/core/widgets/shoofha_cards.dart';
-import 'package:shoofha/core/widgets/shoofha_chips_badges.dart';
 import 'package:shoofha/core/widgets/shoofha_inputs.dart';
 import 'package:shoofha/core/widgets/shoofha_system_states.dart';
 

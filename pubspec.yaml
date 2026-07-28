@@ -58,9 +58,16 @@ flutter:
   # ----------------------------------------------------------
   assets:
     - assets/logo/
-    - assets/brand/
-    - assets/images/   # لو بدك تستخدم صور للتطبيق لاحقاً
-    - assets/icons/    # لو بدك أيقونات خاصة لاحقاً
+    # NOTE: `assets/brand/`, `assets/images/` and `assets/icons/` were declared
+    # here but never existed on disk and are referenced by no Dart code — they
+    # were placeholders for "maybe later". Flutter reported each one as
+    # `asset_directory_does_not_exist`, i.e. three build warnings for
+    # directories the app does not use. Removed rather than papered over with
+    # empty .gitkeep files, which would have silenced the warning while
+    # shipping three empty directories into every build.
+    #
+    # When real brand/image/icon assets are added, add the tracked files first,
+    # then re-declare the directory here.
 
   # ----------------------------------------------------------
   #                     FONTS SECTION

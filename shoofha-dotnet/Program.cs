@@ -66,7 +66,12 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(sp =>
 builder.Services.AddScoped<IRedisCacheService, RedisCacheService>();
 builder.Services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
 builder.Services.AddScoped<IStorageService, CloudflareR2StorageService>();
+// Push is UNIMPLEMENTED: the registered token provider cannot mint a token, so
+// every send returns PushStatus.NotConfigured. Replacing this single registration
+// with a workload-identity or mounted-key provider is what makes push operational.
+builder.Services.AddSingleton<IFcmAccessTokenProvider, UnconfiguredFcmAccessTokenProvider>();
 builder.Services.AddScoped<INotificationService, FirebaseNotificationService>();
+builder.Services.AddScoped<IStockCompensationService, StockCompensationService>();
 builder.Services.AddScoped<IPresenceService, PresenceService>();
 builder.Services.AddScoped<IAnalyticsService, AnalyticsService>();
 builder.Services.AddScoped<IRecommendationService, RecommendationService>();
@@ -74,6 +79,20 @@ builder.Services.AddScoped<IAIService, AIService>();
 builder.Services.AddScoped<IFashionDnaService, FashionDnaService>();
 builder.Services.AddScoped<IOtpSender, DevLogOtpSender>();
 builder.Services.AddScoped<IExternalTokenVerifier, ExternalTokenVerifier>();
+
+// --- Firebase App Check ---
+// Registered unconditionally so the middleware and its metrics exist, but it is
+// INERT by default: AppCheckOptions.Enabled defaults to false and Enforce
+// defaults to false. No released client sends an App Check token yet, so
+// enabling enforcement before a client rollout would lock out every existing
+// install. See docs/remediation/APP_CHECK_ENFORCEMENT_PLAN.md.
+var appCheckOptions = builder.Configuration
+    .GetSection(AppCheckOptions.SectionName)
+    .Get<AppCheckOptions>() ?? new AppCheckOptions();
+builder.Services.AddSingleton(appCheckOptions);
+builder.Services.AddHttpClient("appcheck-jwks");
+builder.Services.AddSingleton<IAppCheckKeyProvider, FirebaseAppCheckKeyProvider>();
+builder.Services.AddScoped<IAppCheckTokenVerifier, FirebaseAppCheckTokenVerifier>();
 builder.Services.AddScoped<AccountProvisioningService>();
 builder.Services.AddScoped<AccountBackfillService>();
 // Multi-account context: request-scoped holder + resolver + role→permission map.
@@ -107,6 +126,7 @@ builder.Services.Configure<Shoofha.Infrastructure.Feed.TrendingOptions>(
 builder.Services.AddSingleton<ITrendingBackend, RedisTrendingBackend>();
 builder.Services.AddSingleton<ITrendingVelocityService, Shoofha.Infrastructure.Feed.TrendingVelocityService>();
 builder.Services.AddScoped<Shoofha.Infrastructure.Jobs.FeedDataRetentionJob>();
+builder.Services.AddScoped<Shoofha.Infrastructure.Jobs.PaymentIntegrityRetentionJob>();
 builder.Services.AddHttpClient();
 builder.Services.AddSignalR();
 
@@ -160,16 +180,29 @@ builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 
-    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: context.User.Identity?.Name ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
-            factory: partition => new FixedWindowRateLimiterOptions
-            {
-                AutoReplenishment = true,
-                PermitLimit = 100,
-                QueueLimit = 0,
-                Window = TimeSpan.FromMinutes(1)
-            }));
+    // Chained: the general per-caller request budget, plus a concurrency cap that
+    // applies ONLY to upload paths. Chaining (rather than replacing) is what lets
+    // uploads carry an extra, stricter constraint without loosening anything else —
+    // a request must satisfy every limiter in the chain.
+    //
+    // The partition key comes from UploadRateLimit.PartitionKeyFor for every
+    // limiter, not only the upload ones. It used to be
+    // `User.Identity?.Name ?? ip ?? "anonymous"`, and Identity.Name is the
+    // ClaimTypes.Name claim — which JwtTokenGenerator fills with the user's DISPLAY
+    // NAME. Two users who chose the same display name shared one global budget, and
+    // any caller could collide with a target on purpose by renaming themselves.
+    options.GlobalLimiter = PartitionedRateLimiter.CreateChained(
+        PartitionedRateLimiter.Create<HttpContext, string>(context =>
+            RateLimitPartition.GetFixedWindowLimiter(
+                partitionKey: UploadRateLimit.PartitionKeyFor(context),
+                factory: partition => new FixedWindowRateLimiterOptions
+                {
+                    AutoReplenishment = true,
+                    PermitLimit = 100,
+                    QueueLimit = 0,
+                    Window = TimeSpan.FromMinutes(1)
+                })),
+        PartitionedRateLimiter.Create<HttpContext, string>(UploadRateLimit.ConcurrencyPartition));
 
     // Stricter policy for auth endpoints (brute-force / OTP abuse protection).
     // Partitioned by client IP so one attacker can't exhaust everyone.
@@ -183,6 +216,16 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0,
                 Window = TimeSpan.FromMinutes(1)
             }));
+
+    // Uploads: far fewer permits than the global budget, because each request may
+    // carry 50 MB. See UploadRateLimit for the reasoning and for the paired
+    // concurrency limiter chained into the global limiter above.
+    options.AddPolicy(UploadRateLimit.PolicyName, UploadRateLimit.RatePartition);
+
+    // Deletes get their own budget. They had none: they fell through to the global
+    // 100/min allowance a JSON read gets, while each one costs a round trip to
+    // object storage.
+    options.AddPolicy(UploadRateLimit.DeletePolicyName, UploadRateLimit.DeletePartition);
 });
 
 // --- Swagger / OpenAPI Configuration ---
@@ -318,6 +361,16 @@ else
 }
 
 app.UseAuthentication();
+
+// App Check runs AFTER authentication so its log lines can be correlated with a
+// request that already has an identity, and BEFORE authorization so an
+// unattested request is turned away before it reaches resource logic. It is a
+// no-op unless AppCheck:Enabled is true, and rejects nothing unless
+// AppCheck:Enforce is also true.
+//
+// This supplements authentication and ownership checks — it never replaces them.
+app.UseMiddleware<Shoofha.WebApi.Middleware.AppCheckMiddleware>();
+
 app.UseAuthorization();
 app.UseRateLimiter();
 
@@ -331,11 +384,31 @@ try
 {
     RecurringJob.AddOrUpdate<Shoofha.Infrastructure.Jobs.FeedDataRetentionJob>(
         "feed-data-retention", job => job.RunScheduledAsync(), "0 4 * * *");
+
+    // IdempotencyRecords and ProcessedWebhookEvents both grow without bound, and
+    // the first grows with verbatim copies of order-creation responses — buyer
+    // name, phone snapshot, delivery address, order contents. The request body was
+    // reduced to a hash for exactly that reason; retaining the response forever put
+    // the same data back by another route.
+    RecurringJob.AddOrUpdate<Shoofha.Infrastructure.Jobs.PaymentIntegrityRetentionJob>(
+        "payment-integrity-retention", job => job.RunScheduledAsync(), "30 4 * * *");
 }
 catch (Exception ex)
 {
     Log.Warning(ex, "Could not register feed-data-retention recurring job (Hangfire storage unavailable).");
 }
+
+// Request-level idempotency.
+//
+// PLACEMENT IS THE FIX. This used to be an MVC action filter, which runs AFTER
+// model binding — and model binding has already read the request body to its
+// end, so the filter's EnableBuffering() call captured nothing and every request
+// hashed as an empty body. Here it sits after UseRouting (so endpoint metadata,
+// and therefore [Idempotent], is visible) and after UseAuthentication (so the
+// account can be resolved), but BEFORE MapControllers — which is before model
+// binding. The body is read while it is still unread, and rewound so MVC binds
+// exactly the same bytes.
+app.UseMiddleware<Shoofha.WebApi.Middleware.IdempotencyMiddleware>();
 
 app.MapControllers();
 app.MapHub<Shoofha.WebApi.Hubs.ChatHub>("/hubs/chat");

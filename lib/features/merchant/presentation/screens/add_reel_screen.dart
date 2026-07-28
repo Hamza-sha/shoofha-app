@@ -98,7 +98,10 @@ class _AddReelScreenState extends State<AddReelScreen>
     try {
       String videoUrl;
       if (_pickedVideo != null) {
-        videoUrl = await UploadApi.uploadVideo(File(_pickedVideo!.path));
+        videoUrl = await UploadApi.uploadVideo(
+          File(_pickedVideo!.path),
+          purpose: UploadPurpose.reelVideo,
+        );
       } else {
         videoUrl = _urlCtrl.text.trim();
       }

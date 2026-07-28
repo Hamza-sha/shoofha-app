@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import 'api_client.dart';
 
 class AuthApi {
@@ -39,16 +41,15 @@ class AuthApi {
     };
     try {
       final res = await ApiClient.post('/auth/send-otp', body: payload, auth: false);
-      assert(() {
-        print('sendOtp success response: $res');
-        return true;
-      }());
+      // Logs only that the call succeeded. The response body must never be
+      // logged: a send-otp response can carry the OTP code itself, and the
+      // project rules forbid an OTP code reaching any log sink.
+      debugPrint('[auth] sendOtp: ok');
       return res;
     } on ApiException catch (e) {
-      assert(() {
-        print('sendOtp failed status code: ${e.statusCode}, message: ${e.message}');
-        return true;
-      }());
+      // Status code only — `e.message` is server-supplied text that may embed
+      // the identifier or other detail we do not want in a log.
+      debugPrint('[auth] sendOtp: failed (status ${e.statusCode})');
       rethrow;
     }
   }
@@ -65,16 +66,15 @@ class AuthApi {
     };
     try {
       final res = await ApiClient.post('/auth/verify-otp', body: payload, auth: false);
-      assert(() {
-        print('verifyOtp success response: $res');
-        return true;
-      }());
+      // SECURITY: the previous `print('verifyOtp success response: $res')` wrote
+      // the ENTIRE response to the debug log. A successful verify-otp response
+      // is the login payload — it carries `access_token` and `refresh_token`.
+      // Logging tokens is forbidden outright, and on Android a log sink is not
+      // a private channel. Log the outcome, never the body.
+      debugPrint('[auth] verifyOtp: ok');
       return res;
     } on ApiException catch (e) {
-      assert(() {
-        print('verifyOtp failed status code: ${e.statusCode}, message: ${e.message}');
-        return true;
-      }());
+      debugPrint('[auth] verifyOtp: failed (status ${e.statusCode})');
       rethrow;
     }
   }
